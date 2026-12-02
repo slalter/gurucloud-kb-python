@@ -10,6 +10,7 @@ import { entryToPlaybookDraft } from './promote.js';
 import { openPlaybookEditor } from './playbook_editor.js';
 import { renderConnectionsSection } from './connections.js';
 import { renderMarkdown } from './markdown_model.js';
+import { provenanceChips } from './provenance_model.js';
 
 const HIDDEN_META = new Set(['is_example', 'is_gotcha']);
 
@@ -50,6 +51,7 @@ export async function openEntryDetail(ctx, entryId, { onChanged } = {}) {
   if (meta.is_example) chips.push(h('span', { class: 'kbx-chip info' }, 'Example'));
   if (meta.is_gotcha) chips.push(h('span', { class: 'kbx-chip warn' }, 'Gotcha'));
   if (meta.supersedes) chips.push(h('span', { class: 'kbx-chip muted' }, 'supersedes another entry'));
+  provenanceChips(meta).forEach((c) => chips.push(h('span', { class: `kbx-chip ${c.cls}`, title: c.title, dataset: { provenance: 'agent_delegated' } }, c.text)));
 
   // Entry text is agent-authored markdown (kanban 22519ae5): render it
   // escape-first through markdown_model.js instead of a pre-wrapped wall of text.

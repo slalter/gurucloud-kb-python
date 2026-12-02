@@ -250,6 +250,9 @@ class MetadataFacetValue(TypedDict, total=False):
     type: FacetValueType  # rebuild the typed JSON value with this for a filter
     count: int  # entries carrying this value
     in_list: bool  # the value was an element of a list; filter with {key: [value]}
+    # Only with rollup_date_field, and only when an entry with this value has a date:
+    latest: str  # newest rollup date among the entries with this value (ISO-8601, UTC)
+    earliest: str  # oldest such date
 
 
 class MetadataFacet(TypedDict, total=False):
@@ -271,14 +274,27 @@ class SourceFacet(TypedDict, total=False):
     values: list[MetadataFacetValue]
 
 
+class DimensionFacet(TypedDict, total=False):
+    """One list-valued (MULTI) schema dimension as a facet
+    (``kb.metadata_facets(include_dimensions=True)``)."""
+
+    name: str
+    entry_count: int  # entries (within the filters) carrying at least one value
+    distinct_count: int  # distinct values; page with values_offset
+    values: list[MetadataFacetValue]
+
+
 class MetadataFacets(TypedDict, total=False):
     """``kb.metadata_facets()`` response."""
 
-    total_entries: int
-    max_values: int
+    total_entries: int  # entries counted: the filtered total when filters are set
+    max_values: int  # the page size actually applied (after the server's clamp)
+    values_offset: int
     facets: list[MetadataFacet]
     source: SourceFacet
+    dimensions: list[DimensionFacet]  # empty unless include_dimensions
     truncated_keys: bool  # the bank has more keys than max_keys
+    rollup_date_field: str  # echoed when a rollup was asked for
 
 
 # ── Search ──────────────────────────────────────────────────────

@@ -27,6 +27,7 @@ import { allVisibleSelected, bulkMetadataPatch, bulkSummary, pruneSelection, run
 import { openEntryDetail, openAddModal, kindChip, dimensionRow } from './entry_detail.js';
 import { semanticDims, textOnlyDims, kindDim, knownValues, observedValues, kindOf, truncate } from './schema_utils.js';
 import { markdownToText } from './markdown_model.js';
+import { provenanceChips } from './provenance_model.js';
 import { entriesCountLabel } from './stats_view.js';
 import { entriesSearchPayload } from './graph_model.js';
 import { buildExpandedPayload, expansionSummary, readLlmSearchPref, readSpeedPref, writeLlmSearchPref, writeSpeedPref } from './llm_search.js';
@@ -536,6 +537,7 @@ export function createEntriesView(ctx) {
     const chips = [kindChip(kindOf(entry, schema))];
     if (meta.is_example) chips.push(h('span', { class: 'kbx-chip info' }, 'Example'));
     if (meta.is_gotcha) chips.push(h('span', { class: 'kbx-chip warn' }, 'Gotcha'));
+    provenanceChips(meta).forEach((c) => chips.push(h('span', { class: `kbx-chip ${c.cls}`, title: c.title }, c.text)));
     if (showingScores && entry.combined_score !== undefined) chips.push(h('span', { class: 'kbx-chip' }, `${(entry.combined_score * 100).toFixed(0)}%`));
     const tags = [];
     (entry.relevant_systems || []).slice(0, 6).forEach((s) => tags.push(h('span', { class: 'kbx-tag' }, s)));

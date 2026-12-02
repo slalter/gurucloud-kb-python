@@ -248,9 +248,44 @@ def build_list_params(
     and the metadata-date window as plain strings. Unset filters are left out
     so an unfiltered call is byte-for-byte what older SDKs sent.
     """
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    params.update(
+        _filter_params(
+            metadata_filters=metadata_filters,
+            source=source,
+            created_after=created_after,
+            created_before=created_before,
+            updated_after=updated_after,
+            updated_before=updated_before,
+            event_after=event_after,
+            event_before=event_before,
+            metadata_date_field=metadata_date_field,
+            metadata_date_after=metadata_date_after,
+            metadata_date_before=metadata_date_before,
+        )
+    )
+    return params
+
+
+def _filter_params(
+    *,
+    metadata_filters: Optional[Mapping[str, Any]] = None,
+    source: Optional[str] = None,
+    created_after: Optional[DateInput] = None,
+    created_before: Optional[DateInput] = None,
+    updated_after: Optional[DateInput] = None,
+    updated_before: Optional[DateInput] = None,
+    event_after: Optional[DateInput] = None,
+    event_before: Optional[DateInput] = None,
+    metadata_date_field: Optional[str] = None,
+    metadata_date_after: Optional[DateInput] = None,
+    metadata_date_before: Optional[DateInput] = None,
+) -> dict[str, Any]:
+    """The hard-filter query parameters shared by ``GET /banks/{kb}/entries``
+    and ``GET /banks/{kb}/metadata-facets`` (only the ones that are set)."""
     import json
 
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    params: dict[str, Any] = {}
     if metadata_filters:
         params["metadata_filters"] = json.dumps(dict(metadata_filters), separators=(",", ":"))
     if source is not None:
@@ -271,6 +306,39 @@ def build_list_params(
         iso = _iso(val)
         if iso is not None:
             params[key] = iso
+    return params
+
+
+def build_facet_params(
+    *,
+    max_values: int,
+    max_keys: int,
+    values_offset: int = 0,
+    key: Optional[str] = None,
+    include_dimensions: bool = False,
+    rollup_date_field: Optional[str] = None,
+    filters: Optional[Mapping[str, Any]] = None,
+) -> dict[str, Any]:
+    """Query parameters of ``GET /banks/{kb}/metadata-facets``.
+
+    ``filters`` are the :func:`build_list_params` filter keyword arguments.
+    Options left at their defaults stay off the wire, so a plain call is
+    byte-for-byte what 0.25 and earlier sent.
+    """
+    if values_offset < 0:
+        raise ValueError("values_offset must not be negative")
+    params: dict[str, Any] = {"max_values": max_values, "max_keys": max_keys}
+    if values_offset:
+        params["values_offset"] = values_offset
+    if key is not None:
+        if not key.strip():
+            raise ValueError("key must not be blank")
+        params["key"] = key
+    if include_dimensions:
+        params["include_dimensions"] = "true"
+    if rollup_date_field is not None:
+        params["rollup_date_field"] = rollup_date_field
+    params.update(_filter_params(**dict(filters or {})))
     return params
 
 

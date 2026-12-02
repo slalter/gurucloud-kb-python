@@ -24,6 +24,7 @@ from gurucloud_kb._ask import (
 from gurucloud_kb._search import (
     apply_collapse,
     build_expanded_search,
+    build_facet_params,
     build_list_params,
     build_string_search,
     normalize_pair_scope,
@@ -297,7 +298,27 @@ class KnowledgeBank:
             ),
         )
 
-    def metadata_facets(self, *, max_values: int = 25, max_keys: int = 200) -> MetadataFacets:
+    def metadata_facets(
+        self,
+        *,
+        max_values: int = 25,
+        max_keys: int = 200,
+        values_offset: int = 0,
+        key: str | None = None,
+        include_dimensions: bool = False,
+        rollup_date_field: str | None = None,
+        metadata_filters: Mapping[str, Any] | None = None,
+        source: str | None = None,
+        created_after: str | datetime | None = None,
+        created_before: str | datetime | None = None,
+        updated_after: str | datetime | None = None,
+        updated_before: str | datetime | None = None,
+        event_after: str | datetime | None = None,
+        event_before: str | datetime | None = None,
+        metadata_date_field: str | None = None,
+        metadata_date_after: str | datetime | None = None,
+        metadata_date_before: str | datetime | None = None,
+    ) -> MetadataFacets:
         """What the bank's entries ACTUALLY carry in ``metadata``, discovered
         from the data: every key with its entry count, distinct-value count
         and most common values (``{value, type, count, in_list}``), plus the
@@ -306,14 +327,66 @@ class KnowledgeBank:
         string); ``in_list`` means the value was an element of a list, so the
         filter is ``{key: [value]}``.
 
+        It is also a server-side GROUP BY over a filtered view::
+
+            page = kb.metadata_facets(
+                key="customer_no", max_values=1000,          # one key, up to 1000 values
+                metadata_filters={"signal_type": "email"},   # counts match list_entries
+                rollup_date_field="observed_at",             # latest / earliest per value
+                include_dimensions=True,                     # themes, accounts, ...
+            )
+
         Args:
-            max_values: Values returned per key (default 25, max 100).
+            max_values: Values returned per facet page (default 25). At most
+                100 across all keys; up to 1000 when ``key`` names one key
+                (a larger number is clamped, see ``max_values`` in the result).
             max_keys: Keys returned (default 200, max 500); ``truncated_keys``
                 says when the bank has more.
+            values_offset: Skip this many values of every facet. Values are
+                ordered by count (descending) then value. Page until a page
+                comes back with fewer than ``max_values`` values. A key that
+                holds lists can return more rows than ``distinct_count``: a
+                value seen both on its own and inside a list is two rows
+                (``in_list`` false and true).
+            key: Facet only this metadata key.
+            include_dimensions: Also return ``dimensions``: one facet per
+                list-valued (MULTI) dimension of the bank's schema, each
+                ``{name, entry_count, distinct_count, values}``.
+            rollup_date_field: A metadata key (dotted path for a nested key)
+                holding an ISO-8601 timestamp. Every value then carries
+                ``latest`` and ``earliest``: the newest and oldest such date
+                (UTC, no offset) among the entries with that value. Entries
+                whose date is missing or not a timestamp are still counted.
+            metadata_filters, source, created_after, created_before,
+            updated_after, updated_before, event_after, event_before,
+            metadata_date_field, metadata_date_after, metadata_date_before:
+                The :meth:`list_entries` hard filters. Every count is taken
+                over the entries they keep, and ``total_entries`` is the
+                filtered total.
         """
         return self._http.get(
             self._path("/metadata-facets"),
-            params={"max_values": max_values, "max_keys": max_keys},
+            params=build_facet_params(
+                max_values=max_values,
+                max_keys=max_keys,
+                values_offset=values_offset,
+                key=key,
+                include_dimensions=include_dimensions,
+                rollup_date_field=rollup_date_field,
+                filters={
+                    "metadata_filters": metadata_filters,
+                    "source": source,
+                    "created_after": created_after,
+                    "created_before": created_before,
+                    "updated_after": updated_after,
+                    "updated_before": updated_before,
+                    "event_after": event_after,
+                    "event_before": event_before,
+                    "metadata_date_field": metadata_date_field,
+                    "metadata_date_after": metadata_date_after,
+                    "metadata_date_before": metadata_date_before,
+                },
+            ),
         )
 
     def add_entry(self, entry: EntryInput) -> dict[str, Any]:

@@ -224,6 +224,38 @@ values are objects are listed without values; they cannot be filtered on.
 The same `source=` filter is accepted by `search_expanded` and, as the
 `"source"` key, by a dict `search` request.
 
+`metadata_facets()` is also a server-side GROUP BY. It takes every
+`list_entries` filter, so the counts describe the filtered view, and
+`total_entries` is then the filtered total:
+
+```python
+view = kb.metadata_facets(
+    key="customer_no",                          # one key: up to 1000 values a page
+    max_values=1000,
+    metadata_filters={"signal_type": "email"},  # same filters as list_entries
+    metadata_date_field="observed_at", metadata_date_after="2026-10-01",
+    rollup_date_field="observed_at",            # adds latest / earliest per value
+    include_dimensions=True,                    # adds the list-valued dimensions
+)
+facet = view["facets"][0]
+facet["distinct_count"]                         # how many values exist in all
+facet["values"][0]  # {'value': '10442', 'type': 'string', 'count': 37, 'in_list': False,
+                    #  'latest': '2026-11-30T22:59:30', 'earliest': '2026-10-02T14:05:00'}
+for dim in view["dimensions"]:                  # themes, accounts, ...
+    print(dim["name"], dim["entry_count"], dim["distinct_count"], dim["values"][:3])
+```
+
+- Without `key`, a page holds at most 100 values per key. Page further with
+  `values_offset` (values are ordered by count, then value). The last page is
+  the one with fewer than `max_values` values.
+- A key that holds lists can return more rows than `distinct_count`. A value
+  seen both on its own and inside a list is two rows, `in_list` false and true.
+- `values_offset` applies to every facet in the response: metadata keys,
+  `source` and `dimensions`.
+- `latest` and `earliest` are UTC without an offset. A value has neither when
+  none of its entries holds a timestamp under `rollup_date_field`.
+- A dimension value counts each entry once, however often the entry repeats it.
+
 ### Update an entry in place
 
 `update_entry` changes an existing entry and re-embeds what changed, so there
@@ -1198,6 +1230,23 @@ edit the harness, they file a card.
 ---
 
 ## Changelog
+
+### 0.26.0
+
+- `kb.metadata_facets()` (sync and async) is now a server-side GROUP BY over a
+  filtered view. All additions are optional, so existing calls are unchanged.
+  - It accepts every `list_entries` filter: `metadata_filters`, `source`, the
+    `created_` / `updated_` / `event_` bounds and the `metadata_date_field` window.
+    Counts and `total_entries` then describe the filtered entries.
+  - `values_offset` pages the values of every facet. `key` facets one metadata key
+    and lifts the page size from 100 to 1000.
+  - `include_dimensions=True` adds `dimensions`: one facet per list-valued (MULTI)
+    schema dimension.
+  - `rollup_date_field` adds `latest` and `earliest` to every value, read from an
+    ISO-8601 timestamp you keep in entry metadata.
+- Needs a hosted API or kb-platform image that serves these parameters on
+  `GET /banks/{kb}/metadata-facets`. An older server ignores them and returns the
+  whole-bank facets.
 
 ### 0.25.0
 

@@ -12,7 +12,7 @@ import pytest
 import respx
 
 from gurucloud_kb import AsyncGuruCloudClient, GuruCloudClient
-from gurucloud_kb._search import build_expanded_search, build_list_params
+from gurucloud_kb._search import build_expanded_search, build_facet_params, build_list_params
 
 BASE_URL = "https://test.gurucloudai.com"
 API_PREFIX = f"{BASE_URL}/api/v1/kb"
@@ -74,7 +74,32 @@ class TestSync:
         # Any: SDK result TypedDicts are total=False and CI pyright flags plain indexing.
         facets: Any = GuruCloudClient(api_key=API_KEY, base_url=BASE_URL).get_kb("kb-1").metadata_facets(max_values=10)
         assert facets["facets"][0]["key"] == "created_by" and facets["source"]["values"][0]["value"] == "api"
-        assert route.calls[0].request.url.params["max_values"] == "10" and route.calls[0].request.url.params["max_keys"] == "200"
+        assert dict(route.calls[0].request.url.params) == {"max_values": "10", "max_keys": "200"}, "a plain call sends what 0.25 sent"
+
+    @respx.mock
+    def test_metadata_facets_sends_filters_and_aggregate_options(self) -> None:
+        respx.get(f"{API_PREFIX}/banks/kb-1").mock(return_value=httpx.Response(200, json={"data": KB_INFO}))
+        route = respx.get(f"{API_PREFIX}/banks/kb-1/metadata-facets").mock(return_value=httpx.Response(200, json={"data": FACETS}))
+        GuruCloudClient(api_key=API_KEY, base_url=BASE_URL).get_kb("kb-1").metadata_facets(
+            key="customer_no", max_values=1000, values_offset=1000, include_dimensions=True,
+            rollup_date_field="observed_at", metadata_filters={"signal_type": "email"}, source="api",
+            created_after=datetime(2026, 10, 1, tzinfo=timezone.utc),
+            metadata_date_field="observed_at", metadata_date_before="2026-12-01",
+        )
+        params = dict(route.calls[0].request.url.params)
+        assert json.loads(params.pop("metadata_filters")) == {"signal_type": "email"}
+        assert params == {
+            "max_values": "1000", "max_keys": "200", "values_offset": "1000", "key": "customer_no",
+            "include_dimensions": "true", "rollup_date_field": "observed_at", "source": "api",
+            "created_after": "2026-10-01T00:00:00+00:00", "metadata_date_field": "observed_at",
+            "metadata_date_before": "2026-12-01",
+        }
+
+    def test_facet_params_reject_bad_paging_before_any_request(self) -> None:
+        with pytest.raises(ValueError, match="values_offset"):
+            build_facet_params(max_values=25, max_keys=200, values_offset=-1)
+        with pytest.raises(ValueError, match="key"):
+            build_facet_params(max_values=25, max_keys=200, key="  ")
 
     @respx.mock
     def test_search_expanded_sends_source(self) -> None:
@@ -96,6 +121,10 @@ class TestAsync:
         kb = await AsyncGuruCloudClient(api_key=API_KEY, base_url=BASE_URL).get_kb("kb-1")
         await kb.list_entries(metadata_filters={"tags": ["a"]}, updated_before="2026-10-13")
         out: Any = await kb.metadata_facets()
+        await kb.metadata_facets(key="sku", values_offset=100, include_dimensions=True, rollup_date_field="observed_at", metadata_filters={"kind": "signal"})
+        paged = dict(facets.calls[1].request.url.params)
+        assert json.loads(paged.pop("metadata_filters")) == {"kind": "signal"}
+        assert paged == {"max_values": "25", "max_keys": "200", "values_offset": "100", "key": "sku", "include_dimensions": "true", "rollup_date_field": "observed_at"}
         params = entries.calls[0].request.url.params
         assert json.loads(params["metadata_filters"]) == {"tags": ["a"]} and params["updated_before"] == "2026-10-13"
         assert out["total_entries"] == 812 and facets.calls[0].request.url.params["max_values"] == "25"
