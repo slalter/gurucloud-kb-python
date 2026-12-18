@@ -299,6 +299,25 @@ except StaleEditError as exc:
 `expected_content_sha256` (SHA-256 hex digest of the `content` you read) works
 the same way. On their own the two keys change nothing.
 
+A bank with its own dimension schema changes any of its dimensions in place
+with `dimensions=`, keyed by the schema's names. The entry keeps its id, edges
+and assertions, so there is no need to delete and re-add it:
+
+```python
+kb.update_entry(
+    entry_id,
+    dimensions={"significance": "Blocks every Okta tenant", "accounts": ["acme", "globex"]},
+)
+```
+
+A string sets a single dimension. A list replaces a multi dimension's whole
+list (an empty list clears it). A name the schema lacks is a 400
+`unknown_field`. `dimensions=` combines with `content=`, `useful_for=`,
+`metadata=`, `systems=`, `tasks=` and the stale-edit keys, but not with
+`add_*` / `remove_*`: those raise `ValueError` before the request is sent.
+The raw key is `update_dimensions`. Servers older than 0.27.0's change answer
+it with 400 `unknown_field` / `validation_error`.
+
 ---
 
 ## Search
@@ -1230,6 +1249,18 @@ edit the harness, they file a card.
 ---
 
 ## Changelog
+
+### 0.27.0
+
+- `kb.update_entry(entry_id, dimensions={...})` (sync and async) changes a
+  custom-schema bank's own dimensions in place, sent as `update_dimensions`.
+  A string sets a single dimension, a list replaces a multi one.
+  - Combining it with `add_*` / `remove_*` raises `ValueError` client-side
+    (the server answers 400 `incompatible_fields`).
+  - A malformed map (empty, or a value that is not a string or list of
+    strings) raises `ValueError` before any request.
+  - Self-hosted kb-platform serves it from the release carrying this change;
+    an older server refuses the key.
 
 ### 0.26.0
 

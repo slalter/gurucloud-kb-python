@@ -254,3 +254,77 @@ class TestEditPrecondition:
                 await kb.update_entry("e1", content="new", expected_content_sha256=SHA)
         assert _sent(route) == {"update_content": "new", "expected_content_sha256": SHA}
         assert excinfo.value.current_state["content_sha256"] == LIVE_SHA
+
+
+class TestCustomDimensions:
+    """``dimensions=`` / ``update_dimensions`` (kanban 08a1297d)."""
+
+    def test_kwarg_maps_to_update_dimensions_and_copies_tuples_to_lists(self) -> None:
+        source = {"words": ("b", "c"), "note": "x"}
+        body = build_entry_update(dimensions=source, content="c")
+        assert body == {"update_content": "c", "update_dimensions": {"words": ["b", "c"], "note": "x"}}
+        assert body["update_dimensions"] is not source
+
+    def test_raw_updates_accept_update_dimensions(self) -> None:
+        assert build_entry_update({"update_dimensions": {"words": ["a"]}}) == {"update_dimensions": {"words": ["a"]}}
+
+    def test_update_dimensions_alone_is_an_update(self) -> None:
+        assert build_entry_update(dimensions={"words": []}) == {"update_dimensions": {"words": []}}
+
+    def test_combined_with_incremental_keys_raises_naming_them(self) -> None:
+        with pytest.raises(ValueError, match="cannot be combined with add_systems, remove_tasks"):
+            build_entry_update(dimensions={"words": "x"}, add_systems=["a"], remove_tasks=["b"])
+
+    def test_replace_lists_combine_fine(self) -> None:
+        body = build_entry_update(dimensions={"words": "x"}, systems=["s"], add_tasks=[])
+        assert body == {"update_dimensions": {"words": "x"}, "replace_systems": ["s"], "add_tasks": []}
+
+    @pytest.mark.parametrize("bad", [{}, {"words": 3}, {"words": ["a", 1]}, {"": "x"}, ["words"]])
+    def test_malformed_map_raises(self, bad: Any) -> None:
+        with pytest.raises(ValueError, match="update_dimensions"):
+            build_entry_update(dimensions=bad)
+
+    def test_given_both_ways_raises(self) -> None:
+        with pytest.raises(ValueError, match="both set the same field"):
+            build_entry_update({"update_dimensions": {"a": "x"}}, dimensions={"a": "y"})
+
+    def test_unknown_key_message_lists_update_dimensions(self) -> None:
+        with pytest.raises(ValueError, match="update_metadata, update_dimensions, expected_updated_at"):
+            build_entry_update({"dims": {}})
+
+    @respx.mock
+    def test_sync_sends_update_dimensions(self) -> None:
+        route = respx.patch(ENTRY_URL).mock(return_value=httpx.Response(200, json={"data": {"success": True}}))
+        _mock_bank()
+        with GuruCloudClient(api_key="kb_test", base_url=BASE_URL) as client:
+            client.get_kb("kb-1").update_entry("e1", dimensions={"words": ["b"]}, expected_updated_at="2026-12-01T00:00:00")
+        assert _sent(route) == {"update_dimensions": {"words": ["b"]}, "expected_updated_at": "2026-12-01T00:00:00"}
+
+    @respx.mock
+    def test_sync_incompatible_never_reaches_the_wire(self) -> None:
+        route = respx.patch(ENTRY_URL).mock(return_value=httpx.Response(200, json={"data": {"success": True}}))
+        _mock_bank()
+        with GuruCloudClient(api_key="kb_test", base_url=BASE_URL) as client:
+            with pytest.raises(ValueError, match="cannot be combined"):
+                client.get_kb("kb-1").update_entry("e1", dimensions={"words": ["b"]}, add_tasks=["t"])
+        assert not route.called
+
+    @respx.mock
+    def test_sync_server_unknown_dimension_is_an_api_error(self) -> None:
+        respx.patch(ENTRY_URL).mock(return_value=httpx.Response(400, json={
+            "error": {"code": "unknown_field", "message": "Unknown dimension(s): colour", "details": {"unknown": ["colour"]}},
+        }))
+        _mock_bank()
+        with GuruCloudClient(api_key="kb_test", base_url=BASE_URL) as client:
+            with pytest.raises(APIError) as excinfo:
+                client.get_kb("kb-1").update_entry("e1", dimensions={"colour": "red"})
+        assert excinfo.value.status_code == 400 and excinfo.value.code == "unknown_field"
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_async_sends_update_dimensions(self) -> None:
+        route = respx.patch(ENTRY_URL).mock(return_value=httpx.Response(200, json={"data": {"success": True}}))
+        _mock_bank()
+        async with AsyncGuruCloudClient(api_key="kb_test", base_url=BASE_URL) as client:
+            await (await client.get_kb("kb-1")).update_entry("e1", dimensions={"note": "x"}, metadata={"k": 1})
+        assert _sent(route) == {"update_dimensions": {"note": "x"}, "update_metadata": {"k": 1}}

@@ -25,7 +25,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 
 # The dotted package this harness is imported as: ``services.module_registry``
@@ -199,8 +199,26 @@ def run_ledger_action(ledger: Any, a: argparse.Namespace) -> dict:
         # never-decided pending rows that no longer qualify (threshold raised, file
         # dropped below it, or now excluded) are closed as not_a_module with the
         # reason recorded, so the backlog reflects the current scanner rules.
-        pruned = ledger.prune_pending_non_candidates(a.run_id, {c.path for c in cands}, reason=f"not a scan candidate at sync-scan (fan-in threshold {threshold})")
-        return {"candidates": len(cands), "new_pending": new, "pruned_pending": pruned, "summary": ledger.summary()}
+        cand_paths = {c.path for c in cands}
+        pruned = ledger.prune_pending_non_candidates(a.run_id, cand_paths, reason=f"not a scan candidate at sync-scan (fan-in threshold {threshold})")
+
+        # decided rows whose file left the candidate set are still watched: a
+        # changed blob re-opens them, a deleted file retires them (kanban 8d968aa4).
+        def _blob_sha_of(path: str) -> Optional[str]:
+            f = root / path
+            return git_blob_sha(f.read_bytes()) if f.is_file() else None
+
+        refreshed = ledger.refresh_decided_non_candidates(a.run_id, cand_paths, _blob_sha_of, retire_reason="file deleted (seen at sync-scan)")
+        return {
+            "candidates": len(cands),
+            "new_pending": new,
+            "pruned_pending": pruned,
+            "reopened_non_candidates": len(refreshed["reopened"]),
+            "retired_deleted": len(refreshed["retired"]),
+            "reopened_paths": refreshed["reopened"],
+            "retired_paths": refreshed["retired"],
+            "summary": ledger.summary(),
+        }
     if action == "pending":
         return {"items": ledger.pending_items(a.limit)}
     if action == "decide":

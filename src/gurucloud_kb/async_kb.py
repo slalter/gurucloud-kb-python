@@ -419,6 +419,7 @@ class AsyncKnowledgeBank:
         remove_systems: Optional[list[str]] = None,
         add_tasks: Optional[list[str]] = None,
         remove_tasks: Optional[list[str]] = None,
+        dimensions: Optional[Mapping[str, str | list[str]]] = None,
         expected_updated_at: Optional[str] = None,
         expected_content_sha256: Optional[str] = None,
     ) -> EntryResult:
@@ -438,6 +439,11 @@ class AsyncKnowledgeBank:
                 ``relevant_tasks``.
             add_systems / remove_systems / add_tasks / remove_tasks:
                 Incremental tag edits.
+            dimensions: Replacement values for a custom-schema bank's own
+                dimensions, keyed by name: a string for a single dimension,
+                a list for a multi one (replaces the whole list). A name the
+                bank's schema lacks is a 400 ``unknown_field``. Cannot be
+                combined with ``add_*`` / ``remove_*``.
             expected_updated_at / expected_content_sha256: Optional
                 stale-edit precondition: the ``updated_at`` (ISO-8601) and/or
                 SHA-256 hex digest of ``content`` you read. If the live entry
@@ -450,7 +456,8 @@ class AsyncKnowledgeBank:
 
         Raises:
             ValueError: unknown key in ``updates``, a field given both ways,
-                or nothing to change.
+                a malformed ``dimensions`` map or one combined with an
+                ``add_*`` / ``remove_*`` key, or nothing to change.
             StaleEditError: a precondition was given and the entry changed
                 since (412 ``stale_edit``); nothing was written.
         """
@@ -465,6 +472,7 @@ class AsyncKnowledgeBank:
             remove_systems=remove_systems,
             add_tasks=add_tasks,
             remove_tasks=remove_tasks,
+            dimensions=dimensions,
             expected_updated_at=expected_updated_at,
             expected_content_sha256=expected_content_sha256,
         )

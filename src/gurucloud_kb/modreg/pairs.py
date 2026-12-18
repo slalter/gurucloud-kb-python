@@ -34,7 +34,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 PairState = Literal[
     "candidate", "classified", "recording", "corpus_ready",
@@ -231,6 +231,38 @@ class Ledger:
                 )
         self.conn.commit()
         return len(stale)
+
+    def refresh_decided_non_candidates(self, run_id: int, candidate_paths: set[str], blob_sha_of: Callable[[str], Optional[str]], *, retire_reason: str) -> dict[str, list[str]]:
+        """Keep decided ``cataloged`` / ``duplicate_of`` rows honest after
+        their file left the scan candidate set (fan-in fell below the
+        threshold and it is not under a shared path). ``upsert_crawl_item``
+        only sees candidates, so without this such a row kept its old
+        ``blob_sha`` forever and a change never re-opened it (kanban 8d968aa4).
+
+        ``blob_sha_of(path)`` returns the file's current git blob sha, or
+        ``None`` when the file no longer exists. A changed sha re-opens the
+        row as ``pending`` with the new sha, keeping ``kb_entry_id``,
+        ``purity``, ``reason`` and ``duplicate_of`` (the upsert re-open rule).
+        A deleted file retires the row with ``retire_reason``. Returns
+        ``{"reopened": [...], "retired": [...]}`` paths."""
+        reopened: list[str] = []
+        retired: list[str] = []
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT path, blob_sha FROM crawl_items WHERE status IN ('cataloged', 'duplicate_of') ORDER BY path")
+            rows = [(str(r[0]), r[1]) for r in cur.fetchall() if str(r[0]) not in candidate_paths]
+            for path, old_sha in rows:
+                sha = blob_sha_of(path)
+                if sha is None:
+                    cur.execute(
+                        "UPDATE crawl_items SET status = 'retired', reason = %s, decided_in_run = %s, decided_at = now(), updated_at = now() WHERE path = %s",
+                        (retire_reason, run_id, path),
+                    )
+                    retired.append(path)
+                elif sha != old_sha:
+                    cur.execute("UPDATE crawl_items SET status = 'pending', blob_sha = %s, updated_at = now() WHERE path = %s", (sha, path))
+                    reopened.append(path)
+        self.conn.commit()
+        return {"reopened": reopened, "retired": retired}
 
     def decide_crawl_item(self, run_id: int, path: str, status: str, *, purity: Optional[str] = None, kb_entry_id: Optional[str] = None, duplicate_of: Optional[str] = None, reason: Optional[str] = None, kb_id_pending: bool = False) -> None:
         """``kb_id_pending`` marks ``kb_entry_id`` as a report_learning pending

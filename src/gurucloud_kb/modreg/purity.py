@@ -37,11 +37,14 @@ EFFECTFUL_MODULES: frozenset[str] = frozenset({
     # `access_secret` / `load_secret_values`; kanban 4bba5fcf)
     "db", "models", "tasks", "services", "config",
 })
-# Names on module-level imports that are pure despite living in an effectful
-# package (e.g. `from pathlib import PurePosixPath` only manipulates strings).
+# Names or submodules that are pure despite living in an effectful package
+# (e.g. `from pathlib import PurePosixPath` only manipulates strings, and
+# `urllib.parse` is string parsing/quoting with no I/O, unlike `urllib.request`;
+# kanban a2b3a2da). A dotted name under an entry (`urllib.parse.quote`) is
+# covered too: see `_is_pure_exception`.
 PURE_IMPORT_EXCEPTIONS: frozenset[str] = frozenset({
     "pathlib.PurePath", "pathlib.PurePosixPath", "pathlib.PureWindowsPath",
-    "os.path",
+    "os.path", "urllib.parse",
 })
 NONDETERMINISTIC_MODULES: frozenset[str] = frozenset({
     "random", "secrets", "uuid", "time", "datetime",
@@ -83,6 +86,11 @@ def _module_root(name: str) -> str:
     return name.split(".", 1)[0]
 
 
+def _is_pure_exception(name: str) -> bool:
+    """True when ``name`` is a PURE_IMPORT_EXCEPTIONS entry or a dotted name under one."""
+    return any(name == exc or name.startswith(exc + ".") for exc in PURE_IMPORT_EXCEPTIONS)
+
+
 def _import_names(tree: ast.AST) -> tuple[set[str], set[str]]:
     """Return (effectful_imports, nondeterministic_imports) seen at module level."""
     effectful: set[str] = set()
@@ -91,7 +99,7 @@ def _import_names(tree: ast.AST) -> tuple[set[str], set[str]]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = _module_root(alias.name)
-                if root in EFFECTFUL_MODULES and alias.name not in PURE_IMPORT_EXCEPTIONS:
+                if root in EFFECTFUL_MODULES and not _is_pure_exception(alias.name):
                     effectful.add(alias.name)
                 elif root in NONDETERMINISTIC_MODULES:
                     nondet.add(alias.name)
@@ -99,7 +107,7 @@ def _import_names(tree: ast.AST) -> tuple[set[str], set[str]]:
             root = _module_root(node.module)
             for alias in node.names:
                 full = f"{node.module}.{alias.name}"
-                if root in EFFECTFUL_MODULES and full not in PURE_IMPORT_EXCEPTIONS and node.module not in PURE_IMPORT_EXCEPTIONS:
+                if root in EFFECTFUL_MODULES and not _is_pure_exception(full):
                     effectful.add(full)
                 elif root in NONDETERMINISTIC_MODULES:
                     nondet.add(full)
@@ -113,13 +121,13 @@ def _function_reasons(fn: ast.AST) -> tuple[list[str], list[str]]:
     for node in ast.walk(fn):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if _module_root(alias.name) in EFFECTFUL_MODULES and alias.name not in PURE_IMPORT_EXCEPTIONS:
+                if _module_root(alias.name) in EFFECTFUL_MODULES and not _is_pure_exception(alias.name):
                     effectful.append(f"local import {alias.name}")
         elif isinstance(node, ast.ImportFrom) and node.module:
-            if _module_root(node.module) in EFFECTFUL_MODULES and node.module not in PURE_IMPORT_EXCEPTIONS:
+            if _module_root(node.module) in EFFECTFUL_MODULES:
                 for alias in node.names:
                     full = f"{node.module}.{alias.name}"
-                    if full not in PURE_IMPORT_EXCEPTIONS:
+                    if not _is_pure_exception(full):
                         effectful.append(f"local import {full}")
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             effectful.append(f"{type(node).__name__.lower()} statement")
@@ -131,7 +139,7 @@ def _function_reasons(fn: ast.AST) -> tuple[list[str], list[str]]:
                 effectful.append(f"call {name}()")
             elif name in NONDETERMINISTIC_CALLS or any(name.endswith("." + c.split(".", 1)[-1]) and name.startswith(c.split(".", 1)[0]) for c in NONDETERMINISTIC_CALLS):
                 nondet.append(f"call {name}()")
-            elif _module_root(name) in EFFECTFUL_MODULES and name not in PURE_IMPORT_EXCEPTIONS and not name.startswith("os.path"):
+            elif _module_root(name) in EFFECTFUL_MODULES and not _is_pure_exception(name):
                 effectful.append(f"call {name}()")
         elif isinstance(node, (ast.Await, ast.AsyncFor, ast.AsyncWith)):
             effectful.append("async I/O construct")

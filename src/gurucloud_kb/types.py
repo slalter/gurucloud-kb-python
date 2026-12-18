@@ -164,6 +164,10 @@ class EntryUpdate(TypedDict, total=False):
     remove_systems: list[str]
     add_tasks: list[str]
     remove_tasks: list[str]
+    update_dimensions: dict[str, str | list[str]]
+    """Replace any of a custom-schema bank's own dimensions, keyed by name: a
+    string for a single dimension, a list for a multi one (replaces the whole
+    list). Cannot be combined with ``add_*`` / ``remove_*``."""
     expected_updated_at: str
     """Stale-edit precondition: the ``updated_at`` (ISO-8601) you read. A
     mismatch with the live entry is a 412 ``stale_edit`` and nothing is
