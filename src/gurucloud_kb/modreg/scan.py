@@ -77,25 +77,58 @@ def _matches_any(rel: str, patterns: Iterable[str]) -> bool:
     return any(re.search(p, rel) for p in patterns)
 
 
+# Calls whose result is typing machinery, never a name another module imports for use.
+_TYPING_MACHINERY_CALLS = frozenset({"TypeVar", "ParamSpec", "TypeVarTuple", "TypeAlias"})
+
+
+def _is_typing_machinery(value: Optional[ast.expr]) -> bool:
+    if not isinstance(value, ast.Call):
+        return False
+    fn = value.func
+    fname = getattr(fn, "id", None) or getattr(fn, "attr", None)
+    return fname in _TYPING_MACHINERY_CALLS
+
+
 def extract_python_exports(source: str) -> list[str]:
+    """Public module-level names of a Python source, in first-occurrence order.
+
+    Counted: functions and classes; annotated assignments that bind a value
+    (``LIMITS: dict[str, int] = {...}``, a shim ``hash_token: Callable[...] =
+    shadow_compare(...)``); plain assignments whose name starts with an upper-case
+    letter (``MAX_ROWS = 5`` and aliases such as ``CancelPath = Literal[...]``);
+    ``type X = ...`` statements. Not counted: names starting with an underscore,
+    a bare annotation with no value, lower-case plain assignments (``logger``,
+    ``router``: module plumbing) and TypeVar / ParamSpec / TypeVarTuple bindings.
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return []
-    out: list[str] = []
+    type_alias_node = getattr(ast, "TypeAlias", None)  # Python 3.12+
+    names: list[str] = []
     for node in ast.iter_child_nodes(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if not node.name.startswith("_"):
-                out.append(node.name)
+            names.append(node.name)
         elif isinstance(node, ast.Assign):
-            if isinstance(node.value, ast.Call):
-                fn = node.value.func
-                fname = getattr(fn, "id", None) or getattr(fn, "attr", None)
-                if fname in {"TypeVar", "ParamSpec", "TypeAlias"}:
-                    continue
-            for t in node.targets:
-                if isinstance(t, ast.Name) and t.id.isupper() and not t.id.startswith("_"):
-                    out.append(t.id)
+            if _is_typing_machinery(node.value):
+                continue
+            names.extend(t.id for t in node.targets if isinstance(t, ast.Name) and t.id[:1].isupper())
+        elif isinstance(node, ast.AnnAssign):
+            if node.value is None or _is_typing_machinery(node.value):
+                continue
+            if isinstance(node.target, ast.Name):
+                names.append(node.target.id)
+        elif type_alias_node is not None and isinstance(node, type_alias_node):
+            alias_name = getattr(node, "name", None)
+            if isinstance(alias_name, ast.Name):
+                names.append(alias_name.id)
+    out: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        if name.startswith("_") or name in seen:
+            continue
+        seen.add(name)
+        out.append(name)
     return out
 
 

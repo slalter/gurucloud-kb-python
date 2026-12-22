@@ -1250,6 +1250,18 @@ edit the harness, they file a card.
 
 ## Changelog
 
+### 0.27.1
+
+- **modreg `scan` lists annotated constants and CamelCase aliases as exports.**
+  A Python file's export list now includes module-level annotated assignments
+  that bind a value (`LIMITS: dict[str, int] = {...}`) and plain assignments
+  whose name starts with an upper-case letter (`CancelPath = Literal[...]`),
+  plus `type X = ...` statements.
+  - Still left out: underscore names, a bare annotation with no value,
+    lower-case plain assignments and TypeVar / ParamSpec bindings.
+  - The first `ledger sync-scan` after upgrading re-opens every `not_a_module`
+    row whose export list changed, once.
+
 ### 0.27.0
 
 - `kb.update_entry(entry_id, dimensions={...})` (sync and async) changes a
