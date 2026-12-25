@@ -1053,6 +1053,23 @@ class PlaybookMergeReport(TypedDict, total=False):
     list (a merge is not a patch), so these were deleted on a ``proposed`` or ``merged`` write."""
 
 
+class PlaybookStepBodyReplace(TypedDict):
+    old: str
+    """Text in the stored body, copied exactly; must occur exactly once."""
+    new: str
+
+
+class PlaybookStepPatch(TypedDict, total=False):
+    """One ``patch_steps`` item: a change to the stored step with this ``key``
+    (``key`` is always required; the other fields are what to change)."""
+
+    key: str
+    title: str
+    body: str
+    body_replace: PlaybookStepBodyReplace
+    kb_entry_ids: list[str]
+
+
 class PlaybookWriteResult(TypedDict, total=False):
     action: Literal["created", "updated", "unchanged"]
     """``unchanged``: a ``base_version`` merge found nothing to write (no version bump)."""
@@ -1065,6 +1082,8 @@ class PlaybookWriteResult(TypedDict, total=False):
     """Present on a ``base_version`` merge write."""
     steps_kept: bool
     """True when the request omitted ``steps`` and the stored steps were carried into this version."""
+    steps_patched: list[str]
+    """Keys of the steps a ``patch_steps`` write changed (servers that support it)."""
 
 
 class PlaybookFieldChange(TypedDict, total=False):

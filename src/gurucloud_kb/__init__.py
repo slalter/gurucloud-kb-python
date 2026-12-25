@@ -155,6 +155,7 @@ from gurucloud_kb.types import (
     PlaybookStatus,
     PlaybookStep,
     PlaybookStepInput,
+    PlaybookStepPatch,
     PlaybookSummary,
     ProcessStepDetail,
     PlaybookRun,
@@ -313,6 +314,7 @@ __all__ = [
     "PlaybookStatus",
     "PlaybookStep",
     "PlaybookStepInput",
+    "PlaybookStepPatch",
     "PlaybookSummary",
     "ProcessStepDetail",
     "PlaybookVersion",
@@ -337,4 +339,4 @@ __all__ = [
     "OverlapCandidate",
 ]
 
-__version__ = "0.27.1"
+__version__ = "0.28.0"

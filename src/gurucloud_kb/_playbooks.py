@@ -2,7 +2,7 @@
 methods, so both clients send byte-identical wire shapes."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping, Sequence
 from urllib.parse import urlencode
 
 from gurucloud_kb.types import PlaybookGenre, PlaybookStatus, PlaybookStepInput, RunState
@@ -46,8 +46,13 @@ def upsert_body(
     expected_version: int | None = None,
     base_version: int | None = None,
     merge: bool = False,
+    patch_steps: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Wire body for PUT /playbooks/{slug}.
+
+    ``patch_steps`` travels only when given: the service applies each patch
+    to the stored step with that key and carries every other step over
+    (``steps_patched`` on the result); it refuses it together with ``steps``.
 
     ``status`` / ``metadata`` are sent ONLY when given: the service keeps the
     stored values for an existing slug when they are absent (and defaults a
@@ -72,6 +77,8 @@ def upsert_body(
     }
     if steps is not None:
         body["steps"] = [dict(step) for step in steps]
+    if patch_steps is not None:
+        body["patch_steps"] = [dict(patch) for patch in patch_steps]
     if genre:
         body["genre"] = genre
     if status is not None:

@@ -99,6 +99,7 @@ from gurucloud_kb.types import (
     PlaybookStats,
     PlaybookStatus,
     PlaybookStepInput,
+    PlaybookStepPatch,
     PlaybookRun,
     PlaybookVersion,
     PlaybookWriteResult,
@@ -1386,6 +1387,7 @@ class AsyncKnowledgeBank:
         expected_version: int | None = None,
         base_version: int | None = None,
         merge: bool = False,
+        patch_steps: list[PlaybookStepPatch] | list[dict[str, Any]] | None = None,
     ) -> PlaybookWriteResult:
         """Create or update the playbook at ``slug`` (versioned).
 
@@ -1394,7 +1396,15 @@ class AsyncKnowledgeBank:
         positions come from list order. Left as ``None`` on an existing
         playbook they are kept exactly as stored (a metadata- or header-only
         edit; the result says ``steps_kept``), and a create without them
-        raises an ``APIError`` with code ``steps_required``. ``status`` and
+        raises an ``APIError`` with code ``steps_required``. To change one or
+        a few steps of an existing playbook pass ``patch_steps`` instead:
+        ``[{"key": ..., "title": ..., "body": ..., "body_replace": {"old":
+        ..., "new": ...}, "kb_entry_ids": [...]}]`` sets only the given fields
+        on the stored step with that key and carries every other step over
+        (the result lists ``steps_patched``); an unknown key or a
+        ``body_replace`` whose ``old`` does not occur exactly once raises an
+        ``APIError`` with code ``step_patch_refused`` and writes nothing. Not
+        with ``steps`` or ``merge``. ``status`` and
         ``metadata`` are preserve-on-absent too: left as ``None`` they keep the
         stored values on an existing playbook (a new one defaults to
         ``"active"`` / ``{}``); pass ``metadata={}`` to clear it. To change one key pass ``metadata_merge`` instead: the
@@ -1436,7 +1446,7 @@ class AsyncKnowledgeBank:
             title=title, when_to_use=when_to_use, steps=steps, summary=summary, status=status,
             supersedes_slug=supersedes_slug, metadata=metadata, change_note=change_note, changed_by=changed_by,
             genre=genre, metadata_merge=metadata_merge, expected_version=expected_version,
-            base_version=base_version, merge=merge,
+            base_version=base_version, merge=merge, patch_steps=patch_steps,
         )
         return await self._http.put(self._path(f"/playbooks/{slug}") + _qs(_pb.force_params(force)), json=body)
 

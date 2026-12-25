@@ -187,6 +187,28 @@ class TestSyncPlaybooks:
         assert "steps" not in body and body["metadata_merge"] == {"approved_by": "owner"}
         assert out.get("steps_kept") is True
 
+    def test_upsert_patch_steps_travel_without_a_steps_key(self, kb) -> None:
+        """Step-level edit (gurucloud-kb 0.27.2, kanban 2ff884ae): one patch
+        goes on the wire, the stored list never does."""
+        route = respx.put(f"{API_PREFIX}/banks/kb-1/playbooks/pm-sweep").mock(
+            return_value=httpx.Response(200, json={"data": {"action": "updated", "playbook": PLAYBOOK, "steps_patched": ["GAS-002"]}})
+        )
+        out = kb.upsert_playbook(
+            "pm-sweep", title="PM sweep", when_to_use="hourly filing of cards", expected_version=4,
+            patch_steps=[{"key": "GAS-002", "body_replace": {"old": "a", "new": "b"}}],
+        )
+        body = json.loads(route.calls.last.request.content)
+        assert "steps" not in body and body["expected_version"] == 4
+        assert body["patch_steps"] == [{"key": "GAS-002", "body_replace": {"old": "a", "new": "b"}}]
+        assert out.get("steps_patched") == ["GAS-002"]
+
+    def test_upsert_without_patch_steps_sends_no_patch_key(self, kb) -> None:
+        route = respx.put(f"{API_PREFIX}/banks/kb-1/playbooks/pm-sweep").mock(
+            return_value=httpx.Response(200, json={"data": {"action": "updated", "playbook": PLAYBOOK}})
+        )
+        kb.upsert_playbook("pm-sweep", title="PM sweep", when_to_use="hourly filing of cards", steps=[{"title": "a", "body": "b"}])
+        assert "patch_steps" not in json.loads(route.calls.last.request.content)
+
     def test_upsert_sends_metadata_merge_only_when_given(self, kb) -> None:
         route = respx.put(f"{API_PREFIX}/banks/kb-1/playbooks/pm-sweep").mock(
             return_value=httpx.Response(200, json={"data": {

@@ -1248,7 +1248,71 @@ edit the harness, they file a card.
 
 ---
 
+## Writing checks for client-facing text (`gurucloud_kb.client_text`)
+
+Checks and lays out text an application or an agent sends to a person: one idea
+per sentence, short bullets, short lists, a short subject. Pure functions, no
+network and no API key.
+
+```bash
+pip install "gurucloud-kb[client-text]"
+python -m gurucloud_kb.client_text body.md --subject "Invoice 1001 is ready"   # exit 0 clean, 3 reword, 2 unreadable
+```
+
+```python
+from gurucloud_kb.client_text import Budget, lint_text, note_faults, note_html, plain_layout, short_subject
+
+report = lint_text(body, subject=subject)            # structure, subject, wording, filler
+if not report.ok:
+    print("\n".join(hit.as_line() for hit in report.hits))
+
+# An email the application writes on its own (often model-written text):
+tag = f"[{ref}] "
+subject = tag + short_subject(title, Budget().subject_chars - len(tag))
+faults = note_faults(note)                           # hand these back to the model so it rewrites
+text_part, html_part = plain_layout(note), note_html(note)   # last attempt: keep the text, fix the shape
+```
+
+| Call | What it does |
+|---|---|
+| `lint_text(body, subject=, budget=, wording=, filler=, patterns=)` | every fault in one email, as a `LintReport` |
+| `structure_hits` / `subject_hits` / `wording_hits` / `filler_hits` | one rule family, as `Hit`s (line, measured, limit, excerpt, fix) |
+| `note_hits` / `note_faults` | the shape of a note: 120 words, 6 bullets, no paragraphs, no markdown marks |
+| `short_subject(title, limit=60)` | a title cut to its lead clause |
+| `plain_layout(text)` / `note_html(text)` | the plain-text and HTML parts of a note |
+| `render_email_html(markdown)` | markdown to email-safe HTML with real lists |
+
+Limits are inclusive and live on `Budget` / `NoteBudget`; pass your own to
+change them. `patterns` replaces the wording list with your own. The canonical
+source is the gurucloudai monorepo (`services/client_text_structure/`); it is
+mirrored here byte for byte, so propose a rule change there.
+
+---
+
 ## Changelog
+
+### 0.28.0
+
+- **Writing checks for client-facing text** (gurucloudai kanban 5e849bbd): new
+  `gurucloud_kb.client_text` package with the `client-text` extra. Checks an
+  email body and subject, names the faults in a note, cuts a subject, lays a
+  note out and renders it as HTML. Nothing else in the SDK imports it, so the
+  base install keeps its one dependency.
+
+### 0.27.2
+
+- **Step-level playbook edits** (gurucloudai kanban 2ff884ae): `upsert_playbook`
+  (sync and async) takes `patch_steps=[{"key": ..., "title": ..., "body": ...,
+  "body_replace": {"old": ..., "new": ...}, "kb_entry_ids": [...]}]`. Each item
+  sets only the given fields on the stored step with that key; every other
+  step is carried into the new version unchanged and the result lists
+  `steps_patched`.
+  - An unknown key, or a `body_replace.old` that does not occur exactly once,
+    raises an `APIError` with code `step_patch_refused` and writes nothing.
+  - Not together with `steps` or `merge`; pair it with `expected_version`.
+  - Needs a service that has the change; an older one ignores the key and
+    answers `steps_kept: true`, so check `steps_patched` on the result.
+  - `PlaybookStepPatch` and `PlaybookWriteResult.steps_patched` typed.
 
 ### 0.27.1
 
