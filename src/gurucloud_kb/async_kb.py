@@ -1372,10 +1372,10 @@ class AsyncKnowledgeBank:
         self,
         slug: str,
         *,
-        title: str,
-        when_to_use: str,
+        title: str | None = None,
+        when_to_use: str | None = None,
         steps: list[PlaybookStepInput] | list[dict[str, Any]] | None = None,
-        summary: str = "",
+        summary: str | None = None,
         status: PlaybookStatus | None = None,
         supersedes_slug: str | None = None,
         metadata: dict[str, Any] | None = None,
@@ -1392,7 +1392,13 @@ class AsyncKnowledgeBank:
         """Create or update the playbook at ``slug`` (versioned).
 
         ``when_to_use`` is what matching runs on — phrase it the way an agent
-        would describe its task. ``steps``, when given, are replaced wholesale;
+        would describe its task. ``title``, ``when_to_use`` and ``summary`` are
+        needed to create (``summary`` defaults to empty); left as ``None`` on an
+        existing playbook they are kept exactly as stored (the result lists
+        them in ``header_kept``), so a step-only edit never resends or
+        overwrites the header. ``summary=""`` clears the summary. A create
+        without ``title`` or ``when_to_use`` raises an ``APIError`` with code
+        ``header_required``. ``steps``, when given, are replaced wholesale;
         positions come from list order. Left as ``None`` on an existing
         playbook they are kept exactly as stored (a metadata- or header-only
         edit; the result says ``steps_kept``), and a create without them

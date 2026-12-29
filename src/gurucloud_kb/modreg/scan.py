@@ -140,6 +140,35 @@ def extract_css_tokens(source: str) -> list[str]:
     return sorted(set(CSS_TOKEN_DEF_RE.findall(source)))
 
 
+def source_exports(rel: str, source: str) -> Optional[tuple[list[str], str]]:
+    """``(sorted export list, language)`` of one source text, the extractor
+    chosen by the path's suffix. ``None`` for a suffix the scanner does not read."""
+    suffix = Path(rel).suffix
+    if suffix in PY_EXT:
+        return sorted(extract_python_exports(source)), "python"
+    if suffix in TS_EXT:
+        return sorted(extract_ts_exports(source)), "typescript"
+    if suffix in CSS_EXT:
+        return extract_css_tokens(source), "css"
+    return None
+
+
+def file_exports(path: Path) -> Optional[list[str]]:
+    """The export list ``scan_repository`` records for a file, read from that
+    file alone: no candidacy test, exclude pattern or size cap applies.
+
+    ``ledger sync-scan`` stores it for a decided row whose file is no longer a
+    scan candidate, so the ``exports`` array ``ledger pending`` prints for such
+    a row is the file's list too (kanban b91e7cb2). ``None`` when the file is
+    missing, not UTF-8 text or not a scanned language."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    found = source_exports(path.name, source)
+    return found[0] if found is not None else None
+
+
 def _python_module_names(rel: str) -> set[str]:
     """Dotted names under which a Python file can be imported."""
     p = Path(rel)
@@ -506,16 +535,12 @@ def scan_repository(
         fan_in = len(importers.get(rel, ()))
         if not shared and fan_in < fan_in_threshold:
             continue
-        if suffix in PY_EXT:
-            exports, lang = extract_python_exports(src), "python"
-        elif suffix in TS_EXT:
-            exports, lang = extract_ts_exports(src), "typescript"
-        else:
-            exports, lang = extract_css_tokens(src), "css"
-        if not exports:
+        found = source_exports(rel, src)
+        if found is None or not found[0]:
             continue
+        exports, lang = found
         candidates.append(Candidate(
-            path=rel, language=lang, exports=sorted(exports), fan_in=fan_in,
+            path=rel, language=lang, exports=exports, fan_in=fan_in,
             importers=sorted(importers.get(rel, ())), shared_path=shared,
             lines=src.count("\n") + 1,
         ))

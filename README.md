@@ -1291,6 +1291,41 @@ mirrored here byte for byte, so propose a rule change there.
 
 ## Changelog
 
+### 0.28.2
+
+- **modreg: a re-opened row always prints the file's current export list**
+  (gurucloudai kanban b91e7cb2). `ledger sync-scan` re-opens a decided
+  (`cataloged` / `duplicate_of`) row whose file changed after it left the scan
+  candidate set. It wrote the new `blob_sha` and kept the export list of the
+  last scan that saw the file as a candidate, so `ledger pending` printed a
+  stale `exports` array for that row. The re-open now stores the list read
+  from the file.
+- A row re-opened by an earlier sync-scan and still undecided is kept current
+  too: when its file changes again, or when only its stored list is stale
+  (a row re-opened by an older version), `blob_sha` and `exports` are
+  brought up to date. The `sync-scan` result reports these rows as
+  `refreshed_pending` / `refreshed_paths`. A file deleted while its row waits
+  is left for the run to retire.
+- New in `gurucloud_kb.modreg.scan`: `file_exports(path)` (the export list of
+  one file, with no candidacy test, exclude pattern or size cap; `None` when
+  it cannot be read) and `source_exports(rel, source)`.
+  `Ledger.refresh_decided_non_candidates` takes an optional `exports_of`
+  reader and returns a third list, `refreshed`.
+
+### 0.28.1
+
+- **Playbook header is kept when omitted** (gurucloudai kanban be19b9a9):
+  `upsert_playbook` (sync and async) no longer requires `title` and
+  `when_to_use` on an existing playbook. `title`, `when_to_use` and `summary`
+  default to `None`, stay off the request and are kept as stored. The result
+  lists them in `header_kept`. A step-only edit sends `patch_steps` and nothing
+  else.
+- **Behaviour change**: an omitted `summary` used to be sent as `""` and
+  blanked the stored summary. It is now kept. Pass `summary=""` to clear it.
+- A create without `title` or `when_to_use` raises an `APIError` with code
+  `header_required` and writes nothing. A service older than this change
+  answers a 422 validation error for a call without them.
+
 ### 0.28.0
 
 - **Writing checks for client-facing text** (gurucloudai kanban 5e849bbd): new

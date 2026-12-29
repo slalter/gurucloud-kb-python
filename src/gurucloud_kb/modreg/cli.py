@@ -186,7 +186,7 @@ def run_ledger_action(ledger: Any, a: argparse.Namespace) -> dict:
         ledger.close_run(a.run_id, a.outcome or "ok", counts, a.notes)
         return {"ok": True, "run_id": a.run_id, "pending_kb_ids": pending_kb_ids, "short_kb_ids": short_kb_ids}
     if action == "sync-scan":
-        from .scan import DEFAULT_FAN_IN_THRESHOLD, scan_repository
+        from .scan import DEFAULT_FAN_IN_THRESHOLD, file_exports, scan_repository
 
         root = Path(a.root).resolve()
         threshold = a.fan_in if a.fan_in is not None else DEFAULT_FAN_IN_THRESHOLD
@@ -203,20 +203,29 @@ def run_ledger_action(ledger: Any, a: argparse.Namespace) -> dict:
         pruned = ledger.prune_pending_non_candidates(a.run_id, cand_paths, reason=f"not a scan candidate at sync-scan (fan-in threshold {threshold})")
 
         # decided rows whose file left the candidate set are still watched: a
-        # changed blob re-opens them, a deleted file retires them (kanban 8d968aa4).
+        # changed blob re-opens them, a deleted file retires them (kanban 8d968aa4),
+        # and a re-opened one carries the file's current export list, like a
+        # candidate row does (kanban b91e7cb2).
         def _blob_sha_of(path: str) -> Optional[str]:
             f = root / path
             return git_blob_sha(f.read_bytes()) if f.is_file() else None
 
-        refreshed = ledger.refresh_decided_non_candidates(a.run_id, cand_paths, _blob_sha_of, retire_reason="file deleted (seen at sync-scan)")
+        def _exports_of(path: str) -> Optional[list[str]]:
+            return file_exports(root / path)
+
+        refreshed = ledger.refresh_decided_non_candidates(
+            a.run_id, cand_paths, _blob_sha_of, retire_reason="file deleted (seen at sync-scan)", exports_of=_exports_of,
+        )
         return {
             "candidates": len(cands),
             "new_pending": new,
             "pruned_pending": pruned,
             "reopened_non_candidates": len(refreshed["reopened"]),
             "retired_deleted": len(refreshed["retired"]),
+            "refreshed_pending": len(refreshed["refreshed"]),
             "reopened_paths": refreshed["reopened"],
             "retired_paths": refreshed["retired"],
+            "refreshed_paths": refreshed["refreshed"],
             "summary": ledger.summary(),
         }
     if action == "pending":

@@ -149,7 +149,6 @@ class TestSyncPlaybooks:
             "title": "PM sweep",
             "when_to_use": "hourly filing of cards",
             "steps": [{"title": "one", "body": "b1"}, {"title": "two", "body": "b2", "kb_entry_id": "e-2"}],
-            "summary": "",
             "change_note": "init",
             "metadata": {"board": "x"},
             "supersedes_slug": "old-sweep",
@@ -201,6 +200,28 @@ class TestSyncPlaybooks:
         assert "steps" not in body and body["expected_version"] == 4
         assert body["patch_steps"] == [{"key": "GAS-002", "body_replace": {"old": "a", "new": "b"}}]
         assert out.get("steps_patched") == ["GAS-002"]
+
+    def test_upsert_step_only_edit_sends_no_header(self, kb) -> None:
+        """Preserve-on-absent for the header (gurucloud-kb 0.28.1, kanban
+        be19b9a9): title / when_to_use / summary are optional and stay off the
+        wire, so a step edit cannot overwrite them; the result names them."""
+        route = respx.put(f"{API_PREFIX}/banks/kb-1/playbooks/pm-sweep").mock(
+            return_value=httpx.Response(200, json={"data": {
+                "action": "updated", "playbook": PLAYBOOK, "steps_patched": ["GAS-002"],
+                "header_kept": ["title", "when_to_use", "summary"],
+            }})
+        )
+        out = kb.upsert_playbook("pm-sweep", patch_steps=[{"key": "GAS-002", "title": "renamed"}])
+        body = json.loads(route.calls.last.request.content)
+        assert body == {"change_note": "", "patch_steps": [{"key": "GAS-002", "title": "renamed"}]}
+        assert out.get("header_kept") == ["title", "when_to_use", "summary"]
+
+    def test_upsert_explicit_empty_summary_is_sent_to_clear_it(self, kb) -> None:
+        route = respx.put(f"{API_PREFIX}/banks/kb-1/playbooks/pm-sweep").mock(
+            return_value=httpx.Response(200, json={"data": {"action": "updated", "playbook": PLAYBOOK}})
+        )
+        kb.upsert_playbook("pm-sweep", summary="")
+        assert json.loads(route.calls.last.request.content) == {"summary": "", "change_note": ""}
 
     def test_upsert_without_patch_steps_sends_no_patch_key(self, kb) -> None:
         route = respx.put(f"{API_PREFIX}/banks/kb-1/playbooks/pm-sweep").mock(
@@ -321,6 +342,10 @@ class TestAsyncPlaybooks:
                 assert len(pb.get("steps") or []) == 2
                 await kb.upsert_playbook("pm-sweep", title="PM sweep", when_to_use="hourly filing", metadata_merge={"k": 1})
                 assert "steps" not in json.loads(put_route.calls.last.request.content)
+                await kb.upsert_playbook("pm-sweep", patch_steps=[{"key": "S1", "body": "new body"}])
+                assert json.loads(put_route.calls.last.request.content) == {
+                    "change_note": "", "patch_steps": [{"key": "S1", "body": "new body"}],
+                }
                 res = await kb.upsert_playbook("pm-sweep", title="PM sweep", when_to_use="hourly filing of cards", steps=[{"title": "a", "body": "b"}])
                 assert res.get("action") == "updated"
                 put_body = json.loads(put_route.calls.last.request.content)

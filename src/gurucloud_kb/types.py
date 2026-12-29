@@ -1084,6 +1084,8 @@ class PlaybookWriteResult(TypedDict, total=False):
     """True when the request omitted ``steps`` and the stored steps were carried into this version."""
     steps_patched: list[str]
     """Keys of the steps a ``patch_steps`` write changed (servers that support it)."""
+    header_kept: list[Literal["title", "when_to_use", "summary"]]
+    """Header fields the request omitted that were kept as stored (servers that support it)."""
 
 
 class PlaybookFieldChange(TypedDict, total=False):

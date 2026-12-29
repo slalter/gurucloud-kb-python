@@ -32,10 +32,10 @@ def stats_params(genre: PlaybookGenre | None) -> dict[str, Any] | None:
 
 def upsert_body(
     *,
-    title: str,
-    when_to_use: str,
+    title: str | None,
+    when_to_use: str | None,
     steps: list[PlaybookStepInput] | list[dict[str, Any]] | None,
-    summary: str,
+    summary: str | None,
     status: PlaybookStatus | None,
     supersedes_slug: str | None,
     metadata: dict[str, Any] | None,
@@ -68,13 +68,15 @@ def upsert_body(
     you left out, and an omitted step is a deletion. ``steps=None`` leaves the
     key off the wire: the service keeps the stored steps of an existing slug
     (``steps_kept`` on the result) and refuses a create with ``steps_required``.
+    ``title`` / ``when_to_use`` / ``summary`` follow the same rule: ``None``
+    leaves the key off the wire and the service keeps the stored value of an
+    existing slug (``header_kept`` on the result), refusing a create that lacks
+    title or when_to_use with ``header_required``. ``summary=""`` clears it.
     """
-    body: dict[str, Any] = {
-        "title": title,
-        "when_to_use": when_to_use,
-        "summary": summary,
-        "change_note": change_note,
-    }
+    body: dict[str, Any] = {"change_note": change_note}
+    for key, value in (("title", title), ("when_to_use", when_to_use), ("summary", summary)):
+        if value is not None:
+            body[key] = value
     if steps is not None:
         body["steps"] = [dict(step) for step in steps]
     if patch_steps is not None:

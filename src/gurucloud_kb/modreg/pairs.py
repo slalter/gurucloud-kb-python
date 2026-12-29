@@ -232,7 +232,10 @@ class Ledger:
         self.conn.commit()
         return len(stale)
 
-    def refresh_decided_non_candidates(self, run_id: int, candidate_paths: set[str], blob_sha_of: Callable[[str], Optional[str]], *, retire_reason: str) -> dict[str, list[str]]:
+    def refresh_decided_non_candidates(
+        self, run_id: int, candidate_paths: set[str], blob_sha_of: Callable[[str], Optional[str]], *,
+        retire_reason: str, exports_of: Optional[Callable[[str], Optional[list[str]]]] = None,
+    ) -> dict[str, list[str]]:
         """Keep decided ``cataloged`` / ``duplicate_of`` rows honest after
         their file left the scan candidate set (fan-in fell below the
         threshold and it is not under a shared path). ``upsert_crawl_item``
@@ -243,26 +246,54 @@ class Ledger:
         ``None`` when the file no longer exists. A changed sha re-opens the
         row as ``pending`` with the new sha, keeping ``kb_entry_id``,
         ``purity``, ``reason`` and ``duplicate_of`` (the upsert re-open rule).
-        A deleted file retires the row with ``retire_reason``. Returns
-        ``{"reopened": [...], "retired": [...]}`` paths."""
+        A deleted file retires the row with ``retire_reason``.
+
+        ``exports_of(path)`` returns the file's current export list, or
+        ``None`` when it cannot be read (the stored list is then kept). A
+        re-opened row stores it with the new sha, so the ``exports`` array
+        ``ledger pending`` prints is the file's list at this sync-scan, as it
+        is for a candidate (kanban b91e7cb2: such a row used to print the
+        list of the last scan that saw it as a candidate).
+
+        A row re-opened by an earlier sync-scan and still undecided
+        (``pending`` with ``decided_in_run`` set) is brought up to date the
+        same way: when its file changed again, or when only its stored list
+        differs from the file's. Its status does not move, and a file deleted
+        while it waits is left for the agent to retire.
+
+        Returns ``{"reopened": [...], "retired": [...], "refreshed": [...]}``
+        paths; ``refreshed`` are the still-pending rows brought up to date."""
         reopened: list[str] = []
         retired: list[str] = []
+        refreshed: list[str] = []
         with self.conn.cursor() as cur:
-            cur.execute("SELECT path, blob_sha FROM crawl_items WHERE status IN ('cataloged', 'duplicate_of') ORDER BY path")
-            rows = [(str(r[0]), r[1]) for r in cur.fetchall() if str(r[0]) not in candidate_paths]
-            for path, old_sha in rows:
+            cur.execute(
+                "SELECT path, blob_sha, status, exports FROM crawl_items "
+                "WHERE status IN ('cataloged', 'duplicate_of') OR (status = 'pending' AND decided_in_run IS NOT NULL) ORDER BY path"
+            )
+            rows = [(str(r[0]), r[1], str(r[2]), r[3]) for r in cur.fetchall() if str(r[0]) not in candidate_paths]
+            for path, old_sha, status, old_exports in rows:
+                awaiting_decision = status == "pending"
                 sha = blob_sha_of(path)
                 if sha is None:
-                    cur.execute(
-                        "UPDATE crawl_items SET status = 'retired', reason = %s, decided_in_run = %s, decided_at = now(), updated_at = now() WHERE path = %s",
-                        (retire_reason, run_id, path),
-                    )
-                    retired.append(path)
-                elif sha != old_sha:
-                    cur.execute("UPDATE crawl_items SET status = 'pending', blob_sha = %s, updated_at = now() WHERE path = %s", (sha, path))
-                    reopened.append(path)
+                    if not awaiting_decision:
+                        cur.execute(
+                            "UPDATE crawl_items SET status = 'retired', reason = %s, decided_in_run = %s, decided_at = now(), updated_at = now() WHERE path = %s",
+                            (retire_reason, run_id, path),
+                        )
+                        retired.append(path)
+                    continue
+                exports = exports_of(path) if exports_of is not None else None
+                exports_stale = exports is not None and sorted(old_exports or []) != sorted(exports)
+                if sha == old_sha and not (awaiting_decision and exports_stale):
+                    continue
+                cur.execute(
+                    "UPDATE crawl_items SET status = 'pending', blob_sha = %s, exports = COALESCE(%s::jsonb, exports), updated_at = now() WHERE path = %s",
+                    (sha, json.dumps(exports) if exports is not None else None, path),
+                )
+                (refreshed if awaiting_decision else reopened).append(path)
         self.conn.commit()
-        return {"reopened": reopened, "retired": retired}
+        return {"reopened": reopened, "retired": retired, "refreshed": refreshed}
 
     def decide_crawl_item(self, run_id: int, path: str, status: str, *, purity: Optional[str] = None, kb_entry_id: Optional[str] = None, duplicate_of: Optional[str] = None, reason: Optional[str] = None, kb_id_pending: bool = False) -> None:
         """``kb_id_pending`` marks ``kb_entry_id`` as a report_learning pending
