@@ -266,6 +266,23 @@ class TestLivingVocabulary:
         assert "include_ends" not in edges.calls[1].request.url.params
 
     @respx.mock
+    @pytest.mark.asyncio
+    async def test_a_dry_run_proposal_sends_the_flag_and_a_real_one_leaves_it_out(self) -> None:
+        """gurucloud-kb 0.29.0 (kanban b50e0e8e)."""
+        answer = {**self.ADDED, "dry_run": True, "would_refuse": "edge_relations_closed", "event_id": None}
+        respx.get(f"{API_PREFIX}/banks/kb-1").mock(return_value=httpx.Response(200, json={"data": KB_INFO}))
+        propose = respx.post(f"{API_PREFIX}/banks/kb-1/edge-relations/propose").mock(return_value=httpx.Response(200, json={"data": answer}))
+        out: Any = _kb().propose_edge_relation("blocks", "from prevents to from proceeding", dry_run=True)
+        assert (out["status"], out["dry_run"], out["would_refuse"]) == ("added", True, "edge_relations_closed")
+        _kb().propose_edge_relation("blocks", "from prevents to from proceeding", dry_run=False)
+        async with AsyncGuruCloudClient(api_key=API_KEY, base_url=BASE_URL) as client:
+            kb = await client.get_kb("kb-1")
+            mirrored: Any = await kb.propose_edge_relation("blocks", "from prevents to from proceeding", dry_run=True)
+            assert mirrored["dry_run"] is True
+        bodies = [json.loads(call.request.content) for call in propose.calls]
+        assert [body.get("dry_run") for body in bodies] == [True, None, True]
+
+    @respx.mock
     def test_merge_and_retire_send_the_documented_requests(self) -> None:
         """gurucloud-kb 0.22.0 (kanban 1a2a5590)."""
         from gurucloud_kb import GuruCloudError

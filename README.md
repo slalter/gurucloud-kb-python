@@ -626,6 +626,23 @@ same thing through `get_edge_types` and `link_kb_entries` with a
 `relation_description`: there a mapped relation is connected in the same
 call and the result says "X was automatically mapped to Y".
 
+To ask without adding anything, pass `dry_run=True`:
+
+```python
+out = kb.propose_edge_relation("blocks", "from prevents to from proceeding", dry_run=True)
+assert out["dry_run"]                        # an older platform ignores the flag, see below
+out["status"], out["use"]                    # the judge's verdict on this call
+out["would_refuse"]                          # "edge_relations_closed" when the bank is closed, else None
+```
+
+The same judge answers, on an open or a closed bank, and neither a relation
+nor an audit event is written. The judge call is paid by the same credential
+as a real proposal. Every call is a fresh judgement, so a borderline name can
+be mapped on one call and added on the next: ask a few times when you count
+names. It needs a hosted API or kb-platform image that knows the
+flag (kb-platform after `1.21.0`). An older one ignores it: on an open bank
+it really adds the relation, so check the platform version first.
+
 Two relations that turn out to mean the same are folded together afterwards,
 and one nobody uses is dropped:
 
@@ -1290,6 +1307,14 @@ mirrored here byte for byte, so propose a rule change there.
 ---
 
 ## Changelog
+
+### 0.29.0
+
+- `kb.propose_edge_relation(..., dry_run=True)` (sync and async) answers whether a
+  relation would be added or mapped to one the bank has, and writes no relation and no
+  audit event. It also answers on a closed bank, where `would_refuse` is
+  `edge_relations_closed`. Needs a hosted API or kb-platform image after `1.21.0`: an
+  older one ignores the flag and really adds the relation on an open bank.
 
 ### 0.28.3
 

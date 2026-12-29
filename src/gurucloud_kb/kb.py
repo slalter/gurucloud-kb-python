@@ -1026,7 +1026,7 @@ class KnowledgeBank:
 
     def propose_edge_relation(
         self, name: str, description: str, *, inverse: str = "", symmetric: bool = False,
-        reason: Optional[str] = None, example: Optional[dict[str, str]] = None,
+        reason: Optional[str] = None, example: Optional[dict[str, str]] = None, dry_run: bool = False,
     ) -> EdgeRelationProposal:
         """Coin a relation the vocabulary lacks. Requires ``write`` scope and a
         bank whose vocabulary is open (``set_edge_relations_open(True)``).
@@ -1045,6 +1045,16 @@ class KnowledgeBank:
         ``example`` is ``{"from_text", "to_text"}``: what the two entries you
         want to connect say. Refused with ``edge_relations_closed`` (HTTP 403)
         on a closed bank.
+
+        ``dry_run=True`` asks the same judge and writes nothing: no relation,
+        no audit event. It answers on a closed bank too, where
+        ``would_refuse`` is ``edge_relations_closed``. Each call is a fresh
+        judgement: a borderline name can get another verdict next time. Check ``out["dry_run"]``
+        is true: a platform older than the flag ignores it and really adds
+        the relation when the bank is open::
+
+            out = kb.propose_edge_relation("blocks", "from prevents to from proceeding", dry_run=True)
+            print(out["status"], out["use"], out.get("would_refuse"))
         """
         body: dict[str, Any] = {"name": name, "description": description, "symmetric": bool(symmetric)}
         if inverse:
@@ -1053,6 +1063,8 @@ class KnowledgeBank:
             body["reason"] = reason
         if example:
             body["example"] = dict(example)
+        if dry_run:
+            body["dry_run"] = True
         return self._http.post(self._path("/edge-relations/propose"), json=body)
 
     def set_edge_relations_open(self, open: bool, *, reason: Optional[str] = None) -> EdgeRelationVocabulary:  # noqa: A002

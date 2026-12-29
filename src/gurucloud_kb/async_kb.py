@@ -902,7 +902,7 @@ class AsyncKnowledgeBank:
 
     async def propose_edge_relation(
         self, name: str, description: str, *, inverse: str = "", symmetric: bool = False,
-        reason: Optional[str] = None, example: Optional[dict[str, str]] = None,
+        reason: Optional[str] = None, example: Optional[dict[str, str]] = None, dry_run: bool = False,
     ) -> EdgeRelationProposal:
         """Coin a relation on an open vocabulary (see ``KnowledgeBank.propose_edge_relation``)."""
         body: dict[str, Any] = {"name": name, "description": description, "symmetric": bool(symmetric)}
@@ -912,6 +912,8 @@ class AsyncKnowledgeBank:
             body["reason"] = reason
         if example:
             body["example"] = dict(example)
+        if dry_run:
+            body["dry_run"] = True
         return await self._http.post(self._path("/edge-relations/propose"), json=body)
 
     async def set_edge_relations_open(self, open: bool, *, reason: Optional[str] = None) -> EdgeRelationVocabulary:  # noqa: A002

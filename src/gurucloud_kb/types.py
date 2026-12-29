@@ -1396,7 +1396,9 @@ class EdgeRelationProposal(TypedDict, total=False):
     judged: bool  # False when it was added without a duplicate check
     message: str
     judgement: dict[str, Any] | None
-    event_id: str | None
+    event_id: str | None  # None on a dry run
+    dry_run: bool  # True: ``status`` is what would happen, nothing was written
+    would_refuse: Literal["edge_relations_closed"] | None  # on a dry run: the error a real call would answer
 
 
 class EdgeRelationEvent(TypedDict, total=False):
