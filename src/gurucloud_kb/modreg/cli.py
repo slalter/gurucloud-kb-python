@@ -192,10 +192,18 @@ def run_ledger_action(ledger: Any, a: argparse.Namespace) -> dict:
         threshold = a.fan_in if a.fan_in is not None else DEFAULT_FAN_IN_THRESHOLD
         cands = scan_repository(root, fan_in_threshold=threshold)
         new = 0
+        # decided rows this call sent back to pending and that are still candidates:
+        # counted and named, or the output says "nothing new" over a non-empty backlog
+        # (kanban 3043a55e). Per call, like new_pending: a row already pending is not repeated.
+        reopened_candidates: list[str] = []
         for c in cands:
             sha = git_blob_sha((root / c.path).read_bytes())
-            if ledger.upsert_crawl_item(a.run_id, path=c.path, language=c.language, blob_sha=sha, fan_in=c.fan_in, shared_path=c.shared_path, exports=c.exports):
+            synced = ledger.sync_crawl_item(a.run_id, path=c.path, language=c.language, blob_sha=sha, fan_in=c.fan_in, shared_path=c.shared_path, exports=c.exports)
+            if synced == "new":
                 new += 1
+            elif synced == "reopened":
+                reopened_candidates.append(c.path)
+        reopened_candidates.sort()
         # never-decided pending rows that no longer qualify (threshold raised, file
         # dropped below it, or now excluded) are closed as not_a_module with the
         # reason recorded, so the backlog reflects the current scanner rules.
@@ -219,6 +227,8 @@ def run_ledger_action(ledger: Any, a: argparse.Namespace) -> dict:
         return {
             "candidates": len(cands),
             "new_pending": new,
+            "reopened_candidates": len(reopened_candidates),
+            "reopened_candidate_paths": reopened_candidates,
             "pruned_pending": pruned,
             "reopened_non_candidates": len(refreshed["reopened"]),
             "retired_deleted": len(refreshed["retired"]),

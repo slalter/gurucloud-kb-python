@@ -62,6 +62,8 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "card": frozenset({"candidate"}),  # a human may reopen
 }
 TERMINAL: frozenset[str] = frozenset({"deleted"})
+# What one sync-scan write did to a crawl_items row (Ledger.sync_crawl_item).
+CrawlItemSync = Literal["new", "reopened", "unchanged"]
 SCHEMA_PATH = Path(__file__).with_name("run_db_schema.sql")
 
 
@@ -184,7 +186,17 @@ class Ledger:
     # ---- crawl items ----------------------------------------------------
     def upsert_crawl_item(self, run_id: int, *, path: str, language: str, blob_sha: str, fan_in: int, shared_path: bool, exports: list[str]) -> bool:
         """Insert a pending item, or refresh an existing one's inventory
-        fields. Returns True when the row is new.
+        fields. Returns True when the row is new. A caller that must also
+        know whether a decided row went back to ``pending`` calls
+        :meth:`sync_crawl_item`, which does the same write."""
+        return self.sync_crawl_item(run_id, path=path, language=language, blob_sha=blob_sha, fan_in=fan_in, shared_path=shared_path, exports=exports) == "new"
+
+    def sync_crawl_item(self, run_id: int, *, path: str, language: str, blob_sha: str, fan_in: int, shared_path: bool, exports: list[str]) -> CrawlItemSync:
+        """Insert a pending item, or refresh an existing one's inventory
+        fields, and say what that did to the row: ``new`` (inserted),
+        ``reopened`` (a decided row this call sent back to ``pending``) or
+        ``unchanged`` (its status stayed as it was, ``pending`` included: a
+        row already waiting is not reported a second time; kanban 3043a55e).
 
         Re-open rule (owner decision 2026-10-01, review vnhqnz): a
         ``cataloged`` or ``duplicate_of`` row goes back to ``pending`` when
@@ -202,7 +214,7 @@ class Ledger:
                     (path, language, blob_sha, fan_in, shared_path, json.dumps(exports), run_id),
                 )
                 self.conn.commit()
-                return True
+                return "new"
             old_sha, status, old_exports = row[0], str(row[1]), row[2]
             blob_changed = old_sha != blob_sha
             exports_changed = sorted(old_exports or []) != sorted(exports)
@@ -213,7 +225,7 @@ class Ledger:
                 (language, blob_sha, fan_in, shared_path, json.dumps(exports), reopen, path),
             )
         self.conn.commit()
-        return False
+        return "reopened" if reopen else "unchanged"
 
     def prune_pending_non_candidates(self, run_id: int, candidate_paths: set[str], *, reason: str) -> int:
         """Close every NEVER-decided ``pending`` row whose path is not a

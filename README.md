@@ -1291,6 +1291,25 @@ mirrored here byte for byte, so propose a rule change there.
 
 ## Changelog
 
+### 0.28.3
+
+- **modreg `ledger sync-scan` counts and names the decided rows it re-opens**
+  (gurucloudai kanban 3043a55e). Two new output keys:
+  `reopened_candidates` (count) and `reopened_candidate_paths` (sorted list).
+  They cover `cataloged` / `duplicate_of` rows whose file changed and
+  `not_a_module` rows whose export list changed, when the file is still a
+  scan candidate. Before, such a row went back to `pending` while the output
+  said `new_pending 0` and `reopened_paths []`.
+  - Every existing key is unchanged. `new_pending` still counts first-seen
+    rows only. `reopened_non_candidates` / `reopened_paths` still cover rows
+    that left the candidate set. The two reopened counts never name the same
+    row, so their sum is every decided row the call re-opened.
+  - The counts are per call: a row still `pending` is not reported again by
+    a later `sync-scan`.
+- `Ledger.sync_crawl_item(...)` returns `"new"`, `"reopened"` or
+  `"unchanged"`. `Ledger.upsert_crawl_item(...)` keeps its bool return
+  (`True` when the row is new) and does the same write.
+
 ### 0.28.2
 
 - **modreg: a re-opened row always prints the file's current export list**
