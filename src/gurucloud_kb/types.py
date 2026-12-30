@@ -640,7 +640,7 @@ class MCPServerAuth(TypedDict, total=False):
     """How to authenticate against a KB's MCP server.
 
     The definition is read-scoped: it never mints or returns a token. Use your
-    KB API key (``kb_...``) as the Bearer token, or mint a never-expiring PAT
+    KB API key (``kb_...``) as the Bearer token, or mint a 90-day PAT
     via ``generate_pat`` / ``generate_pat_for_server``.
     """
 
@@ -1593,6 +1593,40 @@ class StartLayout(TypedDict, total=False):
     started: bool
     run: LayoutRun
     reason: str
+
+
+class LensSignals(TypedDict, total=False):
+    """``kb.lens_signals()``: one positional row per entry for the graph
+    lenses. ``columns`` names the positions: id, created day, last-changed
+    day, authority tier (1 ruling, 2 verified, 3 note, 4 overridden; inferred),
+    times an agent was given the entry, the day of the last time (or None)."""
+
+    generated_at: str
+    entry_count: int
+    returned: int
+    truncated: bool
+    columns: list[str]
+    rows: list[list[Any]]
+    tiers: dict[str, int]
+    never_returned: int
+    tier_rule: str
+
+
+class LensMatchItem(TypedDict, total=False):
+    id: str
+    via: list[str]  # tag | path | text
+
+
+class LensMatch(TypedDict, total=False):
+    """``kb.lens_match(lens, q)``: the entries about one system or person."""
+
+    lens: str  # system | person
+    q: str
+    dimension: Optional[str]  # the tag dimension read; None when the bank has none
+    total: int
+    truncated: bool
+    by_via: dict[str, int]
+    matches: list[LensMatchItem]
 
 
 class AskToolCall(TypedDict, total=False):

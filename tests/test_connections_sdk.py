@@ -222,6 +222,52 @@ class TestGraphLayoutSdk:
         assert layout["status"] == "empty"
 
 
+class TestLensSdk:
+    """``kb.lens_signals`` / ``kb.lens_match`` over the SDK contract (kanban a06df45a)."""
+
+    SIGNALS = {"entry_count": 2, "returned": 2, "truncated": False, "columns": ["id", "created", "updated", "tier", "agent_queries", "agent_last"],
+               "rows": [["aaaa", "2026-10-01", "2026-12-01", 1, 12, "2026-12-20"], ["bbbb", "2026-11-01", "2026-11-01", 3, 0, None]],
+               "tiers": {"1": 1, "3": 1}, "never_returned": 1, "tier_rule": "inferred"}
+
+    @respx.mock
+    def test_lens_signals_unwraps_rows_and_sends_a_limit_only_when_given(self):
+        route = respx.get(f"{API_PREFIX}/banks/kb-1/graph/lens-signals").mock(return_value=httpx.Response(200, json={"data": self.SIGNALS}))
+        sig: Any = _kb().lens_signals()
+        assert "limit" not in route.calls.last.request.url.params
+        assert dict(zip(sig["columns"], sig["rows"][1]))["agent_last"] is None and sig["tiers"] == {"1": 1, "3": 1}
+        _kb().lens_signals(limit=500)
+        assert route.calls.last.request.url.params["limit"] == "500"
+
+    @respx.mock
+    def test_lens_match_sends_lens_and_query(self):
+        route = respx.get(f"{API_PREFIX}/banks/kb-1/graph/lens-match").mock(return_value=httpx.Response(200, json={"data": {
+            "lens": "system", "q": "kanban_tasks", "dimension": "relevant_systems", "total": 1, "truncated": False,
+            "by_via": {"tag": 1}, "matches": [{"id": "aaaa", "via": ["tag"]}]}}))
+        out: Any = _kb().lens_match("system", "kanban_tasks", limit=50)
+        params = route.calls.last.request.url.params
+        assert params["lens"] == "system" and params["q"] == "kanban_tasks" and params["limit"] == "50"
+        assert out["matches"][0]["via"] == ["tag"]
+
+    @respx.mock
+    def test_an_unknown_lens_surfaces_the_service_refusal(self):
+        respx.get(f"{API_PREFIX}/banks/kb-1/graph/lens-match").mock(return_value=httpx.Response(422, json={"error": {"code": "validation_error", "message": "lens must be one of system, person"}}))
+        with pytest.raises(Exception) as exc:
+            _kb().lens_match("causal", "anything")
+        assert "lens must be" in str(exc.value) or "422" in str(exc.value)
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_async_lens_calls(self):
+        respx.get(f"{API_PREFIX}/banks/kb-1").mock(return_value=httpx.Response(200, json={"data": KB_INFO}))
+        respx.get(f"{API_PREFIX}/banks/kb-1/graph/lens-signals").mock(return_value=httpx.Response(200, json={"data": self.SIGNALS}))
+        match = respx.get(f"{API_PREFIX}/banks/kb-1/graph/lens-match").mock(return_value=httpx.Response(200, json={"data": {"lens": "person", "q": "kevin", "total": 0, "matches": []}}))
+        async with AsyncGuruCloudClient(api_key=API_KEY, base_url=BASE_URL) as client:
+            kb = await client.get_kb("kb-1")
+            sig: Any = await kb.lens_signals()
+            out: Any = await kb.lens_match("person", "kevin")
+        assert sig["returned"] == 2 and out["total"] == 0 and match.calls.last.request.url.params["lens"] == "person"
+
+
 
 class TestLivingVocabulary:
     """kb.edge_types / propose_edge_relation / set_edge_relations_open / edge_relation_events,

@@ -182,7 +182,7 @@ kb.add_entry({
     "metadata": {"status": "resolved", "severity": "high"},
 })
 
-# Batch ingest (deduplicates by default)
+# Batch ingest (always inserts; `deduplicate` is ignored by the server)
 kb.ingest([{ "dimensions": {...} }, { "dimensions": {...} }])
 ```
 
@@ -1161,7 +1161,7 @@ agent_config = {
         }
     }
 }
-# Or mint a dedicated never-expiring token (admin scope):
+# Or mint a dedicated token (admin scope). It expires after 90 days:
 pat = kb.generate_pat(token_name="My Agent")
 ```
 
@@ -1307,6 +1307,44 @@ mirrored here byte for byte, so propose a rule change there.
 ---
 
 ## Changelog
+
+### 0.30.2
+
+- **`kb.generate_pat()` tokens now expire after 90 days.** They used to never
+  expire. The answer carries `expires_at` and `expires_in_days`. Call
+  `generate_pat()` again before that date to get the next token.
+- Tokens made before this change keep working. Nothing in your code needs to
+  change unless you rely on a token lasting longer than 90 days.
+- This is a server change. The client only documents it.
+
+### 0.30.1
+
+- **`kb.ingest(deduplicate=...)` is documented as what it is: ignored.** The
+  batch route has never deduplicated. Every entry is inserted as a new entry.
+  The argument stays so existing callers do not break.
+- **A copied `metadata.ingest_pending_entry_id` no longer swallows an add**
+  (gurucloudai kanban 19f4a1bc). The server stores it as
+  `origin_ingest_pending_entry_id`. Before, an add carrying a value an
+  existing entry already had answered with that entry's id and wrote nothing.
+  This is a server change: no client upgrade is needed.
+
+### 0.30.0
+
+- **Graph lenses in the Explorer** (gurucloudai kanban a06df45a). The Graph
+  tab gets a lens switch: plain, time, authority, contradiction, system, usage,
+  and person on banks with a `stakeholders` dimension. A lens repaints the
+  same graph and fills a ranked list beside it. It never changes search.
+- **`kb.lens_signals(limit=None)`** returns one positional row per entry:
+  id, created day, last-changed day, authority tier, times an agent was given
+  the entry, and the day of the last time. `columns` names the positions.
+  The tier is inferred from kind, audit marks, ruling wording and override
+  links (1 ruling, 2 verified, 3 note, 4 overridden).
+- **`kb.lens_match(lens, q, limit=None)`** returns the entries about one
+  system (`lens="system"`) or one person (`lens="person"`), each with how it
+  matched: `tag`, `path` or `text`.
+- Both calls are on `AsyncKnowledgeBank` too. They need a KB service that
+  serves `GET /graph/lens-signals` and `GET /graph/lens-match`; against an
+  older service the Explorer keeps the plain picture and says so.
 
 ### 0.29.0
 

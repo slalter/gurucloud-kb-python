@@ -76,6 +76,8 @@ from gurucloud_kb.types import (
     EdgeType,
     EntryConnections,
     GraphLayout,
+    LensMatch,
+    LensSignals,
     GraphNeighborhood,
     StartLayout,
     AskConfig,
@@ -493,7 +495,15 @@ class AsyncKnowledgeBank:
 
         Args:
             entries: List of entries to add.
-            deduplicate: Whether to deduplicate against existing entries.
+            deduplicate: Deprecated and ignored by the server. Every entry
+                is inserted as a new entry; this call never deduplicates.
+                Kept so existing callers do not break.
+
+        A ``metadata.ingest_pending_entry_id`` on an entry (present when
+        entries are copied from another bank with their metadata) is stored
+        as ``origin_ingest_pending_entry_id``. Older servers treated it as
+        an idempotency key and answered with the id of the existing entry
+        that carried the same value, without inserting.
 
         Returns:
             Summary with counts of ingested/errored entries, plus
@@ -960,6 +970,17 @@ class AsyncKnowledgeBank:
     async def recompute_graph_layout(self, *, space: str = "content") -> StartLayout:
         """Async ``KnowledgeBank.recompute_graph_layout``."""
         return await self._http.post(self._path("/graph/layout/recompute"), params={"space": space})
+
+    async def lens_signals(self, *, limit: Optional[int] = None) -> LensSignals:
+        """Async ``KnowledgeBank.lens_signals``."""
+        return await self._http.get(self._path("/graph/lens-signals"), params={"limit": limit} if limit else None)
+
+    async def lens_match(self, lens: str, q: str, *, limit: Optional[int] = None) -> LensMatch:
+        """Async ``KnowledgeBank.lens_match``."""
+        params: dict[str, Any] = {"lens": lens, "q": q}
+        if limit:
+            params["limit"] = limit
+        return await self._http.get(self._path("/graph/lens-match"), params=params)
 
     async def graph(self, root: str, *, depth: int = 1, limit: int = 150) -> GraphNeighborhood:
         """The neighbourhood of ``root`` up to ``depth`` hops (1-3) in either
@@ -1569,14 +1590,16 @@ class AsyncKnowledgeBank:
     async def generate_pat(self, token_name: str = "SDK Token") -> dict:
         """Generate a Personal Access Token for this KB's MCP server.
 
-        Creates a never-expiring PAT for MCP authentication.
-        Requires ``admin`` scope on your API key.
+        Creates a PAT for MCP authentication. The token expires 90 days
+        after it is made: call this again before ``expires_at`` to get the
+        next one. Requires ``admin`` scope on your API key.
 
         Args:
             token_name: Human-readable label for the token.
 
         Returns:
-            Dict with ``token``, ``server_url``, ``token_name``, ``note``.
+            Dict with ``token``, ``server_url``, ``token_name``,
+            ``expires_at`` (UTC, ISO 8601), ``expires_in_days`` and ``note``.
         """
         return await self._http.post(
             self._path("/generate-pat"),

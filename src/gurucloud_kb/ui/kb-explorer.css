@@ -726,3 +726,21 @@
 .kbx .kbx-graph-relation.is-off { opacity: .38; }
 .kbx .kbx-graph-relation.is-off span { text-decoration: line-through; }
 @media (max-width: 700px) { .kbx .kbx-graph-relations { width: 150px; } }
+
+/* ── Graph tab lenses (lens_model.js): the switch and the lens card ───── */
+.kbx .kbx-graph-lensrow { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--kbx-border); align-items: flex-end; }
+.kbx .kbx-graph-lenses { display: inline-flex; flex-wrap: wrap; gap: 0; border: 1px solid var(--kbx-border-strong); border-radius: var(--kbx-radius-sm); overflow: hidden; background: var(--kbx-surface); }
+.kbx .kbx-graph-lens { border: 0; border-right: 1px solid var(--kbx-border); background: transparent; color: var(--mk-body); font: inherit; font-size: 13px; padding: 7px 12px; cursor: pointer; }
+.kbx .kbx-graph-lens:last-child { border-right: 0; }
+.kbx .kbx-graph-lens:hover { background: var(--kbx-surface-2); }
+.kbx .kbx-graph-lens:focus-visible { outline: 2px solid var(--kbx-primary); outline-offset: -2px; }
+.kbx .kbx-graph-lens.is-on { background: var(--kbx-primary); color: #fff; font-weight: 600; }
+.kbx .kbx-graph-lens-spec { font-size: 12.5px; line-height: 1.5; }
+.kbx .kbx-graph-lens-limit { font-size: 12.5px; line-height: 1.45; margin-top: 8px; padding: 6px 9px; border-left: 3px solid var(--kbx-warn); background: var(--kbx-warn-wash); border-radius: 0 6px 6px 0; }
+.kbx .kbx-graph-lens-caption { font-size: 13px; font-weight: 600; margin-top: 10px; overflow-wrap: anywhere; }
+.kbx .kbx-graph-lens-legend { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12.5px; }
+.kbx .kbx-graph-lens-legend span { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 7px; align-items: center; }
+.kbx .kbx-graph-lens-legend b { font-weight: 500; color: var(--kbx-muted); }
+.kbx .kbx-graph-lens-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+/* the lens card shares the side column with the answer and the selection: keep the stage from growing tall */
+.kbx .kbx-map-side .kbx-side-card[data-role="graph-lens-card"] { max-height: 440px; }

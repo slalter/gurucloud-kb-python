@@ -128,6 +128,9 @@ export function createApi(kbId, base, opts = {}) {
     graph: (params) => req('GET', '/graph', { params }),
     graphLayout: (params) => req('GET', '/graph/layout', { params }),
     recomputeGraphLayout: (params) => req('POST', '/graph/layout/recompute', { params }),
+    // graph lenses (kb_service/lens_signals.py)
+    lensSignals: (params) => req('GET', '/graph/lens-signals', { params }),
+    lensMatch: (params) => req('GET', '/graph/lens-match', { params }),
     backfillEdges: (payload) => req('POST', '/edges/backfill', { body: payload }),
     // ask the bank step by step (kb_service/ask_agent.py)
     askConfig: () => req('GET', '/ask/config'),

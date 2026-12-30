@@ -185,7 +185,7 @@ class GuruCloudClient:
         name if unset) — the same text agents receive as
         ``initialize.instructions``. Change it in place with
         :meth:`update_kb`. Authenticate MCP requests with your KB API key as the
-        Bearer token, or mint a never-expiring PAT via ``generate_pat`` /
+        Bearer token, or mint a 90-day PAT via ``generate_pat`` /
         ``generate_pat_for_server``.
 
         Args:

@@ -17,7 +17,15 @@
    show where the graph cuts across it. The first request starts the
    projection in the background; the tab polls until it is ready.
 
-   Pure logic lives in graph_model.js (Node-tested); this file is DOM/WebGL. */
+   A lens (kanban a06df45a) reads the same picture another way: by time,
+   authority, contradiction, system, usage or person. It filters the edges
+   that count, colours the entries and fills a ranked list in the side
+   panel. It never changes what a search returns. Specs and all of the
+   logic are in lens_model.js; the signals come from the service's
+   GET /graph/lens-signals and GET /graph/lens-match.
+
+   Pure logic lives in graph_model.js and lens_model.js (Node-tested); this
+   file is DOM/WebGL. */
 
 import { h, mount, clear, toast, skeleton, esc, num } from './dom.js';
 import { openEntryDetail } from './entry_detail.js';
@@ -26,6 +34,7 @@ import {
   pictureOptions, pinPositions, pointerLine, resultsOf, scene, searchGraph, searchPayload, settingsKey,
 } from './graph_model.js';
 import { ensureForceGraph3D as ensureLib, loadBankEdges } from './graph3d.js';
+import { availableLenses, indexSignals, latestDay, lensAnswer, lensOptions, lensSpec, lensView, queryReady } from './lens_model.js';
 import { relationColor, relationLegend, toggleHidden, visibleEdges } from './relations_model.js';
 
 const COLORS = { hit: '#5ee0c8', folded: '#f2b23a', neighbor: '#b7c4c6', ctx: '#8fa6aa', bank: '#72a6ab', bankDim: '#2d4448', dust: '#3a5054', bg: '#0f1719', selected: '#ffffff' };
@@ -54,6 +63,14 @@ export function createGraphView(ctx) {
   let selectedId = null;
   let pendingFit = null;         // what the next engine stop frames (fitPlan); consumed once
   let userMoved = false;         // the user rotated/zoomed since the last picture change
+  // lens (pure logic in lens_model.js)
+  let lensOpts = lensOptions({});  // { lens, date, system, person }
+  let signals = null;            // indexSignals(GET /graph/lens-signals)
+  let signalsState = 'idle';     // idle | loading | ready | failed
+  let signalsError = '';
+  const matches = {};            // `${lens}:${query}` -> GET /graph/lens-match body, or { error }
+  let view = lensView('plain');  // what the current lens draws
+  const labelTried = new Set();  // entry ids whose label was fetched for the ranked list
 
   // ── controls ───────────────────────────────────────────────────────────────
   const queryInput = h('input', { class: 'kbx-input', type: 'search', placeholder: 'Ask the bank the way an agent would…', dataset: { role: 'graph-query', action: 'graph_query', recordValue: 'query' } });
@@ -73,6 +90,15 @@ export function createGraphView(ctx) {
   [kInput, collapseCb, neighborsSel].forEach((i) => i.addEventListener('change', saveSettings));
   [contextCb, focusSel, backfillCb].forEach((i) => i.addEventListener('change', () => { saveSettings(); render('picture'); }));
   layoutSel.addEventListener('change', () => { saveSettings(); render('picture'); });
+  const lensBar = h('div', { class: 'kbx-graph-lenses', role: 'group', 'aria-label': 'Lens', dataset: { role: 'graph-lenses' } });
+  const lensDate = h('input', { class: 'kbx-input', type: 'date', title: 'Show the bank as it stood on this date', dataset: { role: 'graph-lens-date', action: 'graph_lens_date', recordValue: 'date' } });
+  const lensQuery = h('input', { class: 'kbx-input', type: 'search', dataset: { role: 'graph-lens-query', action: 'graph_lens_query', recordValue: 'query' } });
+  const lensShow = h('button', { class: 'kbx-btn kbx-btn-ghost', type: 'button', dataset: { role: 'graph-lens-show', action: 'graph_lens_show', outcome: 'request' }, onClick: () => submitLensQuery() }, 'Show');
+  const lensDateField = h('div', { class: 'kbx-field', style: { display: 'none' } }, h('label', {}, 'As of'), lensDate);
+  const lensQueryLabel = h('label', {}, 'System');
+  const lensQueryField = h('div', { class: 'kbx-field', style: { display: 'none', flex: '0 1 360px' } }, lensQueryLabel, h('div', { class: 'kbx-row', style: { gap: '6px' } }, lensQuery, lensShow));
+  lensDate.addEventListener('change', () => { lensOpts = lensOptions({ ...lensOpts, date: lensDate.value }, ctx.getSchema()); saveSettings(); render('picture'); });
+  lensQuery.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitLensQuery(); });
 
   const toolbar = h('div', { class: 'kbx-card' },
     h('div', { class: 'kbx-card-head' },
@@ -86,7 +112,10 @@ export function createGraphView(ctx) {
       h('div', { class: 'kbx-field' }, h('label', {}, ' '), h('label', { class: 'kbx-check', title: 'Also light up every other connection of the retrieved entries, not only the ones the agent is told about' }, contextCb, 'Other connections')),
       field('Rest of the bank', focusSel),
       field('Layout', layoutSel),
-      h('div', { class: 'kbx-field' }, h('label', {}, ' '), h('label', { class: 'kbx-check', title: 'Hide the note-less split_from edges the metadata backfill wrote; they turn every picture into a hairball' }, backfillCb, 'Hide backfill siblings'))));
+      h('div', { class: 'kbx-field' }, h('label', {}, ' '), h('label', { class: 'kbx-check', title: 'Hide the note-less split_from edges the metadata backfill wrote; they turn every picture into a hairball' }, backfillCb, 'Hide backfill siblings'))),
+    h('div', { class: 'kbx-map-toolbar kbx-graph-lensrow' },
+      h('div', { class: 'kbx-field' }, h('label', { title: 'A lens reads the same graph another way. It never changes what a search returns.' }, 'Lens'), lensBar),
+      lensDateField, lensQueryField));
   function field(label, input) { return h('div', { class: 'kbx-field' }, h('label', {}, label), input); }
 
   // ── stage ──────────────────────────────────────────────────────────────────
@@ -111,10 +140,15 @@ export function createGraphView(ctx) {
 
   const answerHost = h('div', { dataset: { role: 'graph-answer' } });
   const selectedHost = h('div', { dataset: { role: 'graph-selected' } }, h('div', { class: 'kbx-hint' }, 'Click a node to see the entry and its connections.'));
+  const lensTitle = h('div', { class: 'kbx-side-title' }, 'Lens');
+  const lensHost = h('div', { dataset: { role: 'graph-lens-panel' } });
+  const lensCard = h('div', { class: 'kbx-side-card', style: { display: 'none' }, dataset: { role: 'graph-lens-card' } }, lensTitle, lensHost);
   const side = h('div', { class: 'kbx-map-side' },
+    lensCard,
     h('div', { class: 'kbx-side-card' }, h('div', { class: 'kbx-side-title' }, 'What the agent gets back'), answerHost),
     h('div', { class: 'kbx-side-card' }, h('div', { class: 'kbx-side-title' }, 'Selected'), selectedHost));
   mount(el, toolbar, h('div', { class: 'kbx-map-stage' }, canvasWrap, side));
+  renderLensBar();
 
   function showOverlay(node) { mount(overlay, node); overlay.style.display = 'flex'; }
   function hideOverlay() { overlay.style.display = 'none'; }
@@ -123,12 +157,13 @@ export function createGraphView(ctx) {
   const storeKey = settingsKey(api.kbId);
   function options() { return normalizeOptions({ k: kInput.value, collapse: collapseCb.checked, maxNeighbors: neighborsSel.value, context: contextCb.checked }); }
   function picture() { return pictureOptions({ focus: focusSel.value, layout: layoutSel.value, hideBackfill: backfillCb.checked }); }
-  function saveSettings() { try { localStorage.setItem(storeKey, JSON.stringify({ ...options(), ...picture(), hiddenRelations })); } catch { /* ignore */ } }
+  function saveSettings() { try { localStorage.setItem(storeKey, JSON.stringify({ ...options(), ...picture(), hiddenRelations, lens: lensOpts })); } catch { /* ignore */ } }
   function loadSettings() {
     let s = null;
     try { s = JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch { s = null; }
     if (!s) return;
     hiddenRelations = Array.isArray(s.hiddenRelations) ? s.hiddenRelations.filter((x) => typeof x === 'string') : [];
+    lensOpts = lensOptions(s.lens && typeof s.lens === 'object' ? s.lens : {}, ctx.getSchema());
     const o = normalizeOptions(s); const p = pictureOptions(s);
     kInput.value = String(o.k); collapseCb.checked = o.collapse; neighborsSel.value = String(o.maxNeighbors); contextCb.checked = o.context;
     neighborsSel.disabled = !o.collapse; focusSel.value = p.focus; layoutSel.value = p.layout; backfillCb.checked = p.hideBackfill;
@@ -167,6 +202,126 @@ export function createGraphView(ctx) {
     catch (e) { toast(`Could not start the layout: ${e.message}`, e.status === 409 ? 'info' : 'error'); }
   }
 
+  // ── lens ───────────────────────────────────────────────────────────────────
+  function lensQueryOf() { return lensOpts.lens === 'person' ? lensOpts.person : lensOpts.lens === 'system' ? lensOpts.system : ''; }
+  function matchKey() { return `${lensOpts.lens}:${lensQueryOf().toLowerCase()}`; }
+
+  function currentView() {
+    const m = matches[matchKey()];
+    return lensView(lensOpts.lens, {
+      edges: visibleEdges([...(bankEdges || []), ...extraEdges], hiddenRelations), signals,
+      date: lensOpts.date, query: lensQueryOf(), match: m && !m.error ? m : null,
+    });
+  }
+
+  function renderLensBar() {
+    const spec = lensSpec(lensOpts.lens);
+    mount(lensBar, ...availableLenses(ctx.getSchema()).map((l) => h('button', {
+      class: `kbx-graph-lens${l.key === spec.key ? ' is-on' : ''}`, type: 'button', value: l.key, title: l.counts,
+      'aria-pressed': l.key === spec.key ? 'true' : 'false',
+      dataset: { role: 'graph-lens', lens: l.key, action: 'graph_lens_select', recordValue: 'lens' },
+      onClick: () => selectLens(l.key),
+    }, l.name)));
+    lensDateField.style.display = spec.key === 'time' ? '' : 'none';
+    lensQueryField.style.display = spec.needs === 'match' ? '' : 'none';
+    if (spec.needs === 'match') {
+      lensQueryLabel.textContent = spec.key === 'person' ? 'Person' : 'System';
+      lensQuery.placeholder = spec.key === 'person' ? 'A person’s name' : 'A table, route, service or file';
+      lensQuery.value = lensQueryOf();
+    }
+    const lastDay = latestDay(signals, bankEdges);
+    if (signals && signals.minDay) { lensDate.min = signals.minDay; lensDate.max = lastDay; }
+    if (spec.key === 'time') lensDate.value = lensOpts.date || lastDay;
+  }
+
+  async function selectLens(key) {
+    lensOpts = lensOptions({ ...lensOpts, lens: key }, ctx.getSchema());
+    saveSettings();
+    renderLensBar();
+    await ensureLensData();
+    renderLensBar();
+    await render('picture');
+  }
+
+  async function submitLensQuery() {
+    const field = lensOpts.lens === 'person' ? 'person' : 'system';
+    lensOpts = lensOptions({ ...lensOpts, [field]: lensQuery.value }, ctx.getSchema());
+    saveSettings();
+    if (!queryReady(lensQueryOf())) { toast('Type at least two characters.', 'warning'); lensQuery.focus(); }
+    await ensureLensData();
+    await render('picture');
+  }
+
+  /** Fetch what the current lens needs and does not hold yet. A match lens
+      also takes the signals, for the agent counts in its ranked list. */
+  async function ensureLensData() {
+    const spec = lensSpec(lensOpts.lens);
+    const jobs = [];
+    if (spec.needs && signalsState === 'idle') jobs.push(loadSignals());
+    const key = matchKey();
+    if (spec.needs === 'match' && queryReady(lensQueryOf()) && !matches[key]) jobs.push(loadMatch(spec.key, lensQueryOf(), key));
+    if (!jobs.length) return;
+    renderLensPanel(currentView());
+    await Promise.all(jobs);
+  }
+
+  async function loadSignals() {
+    signalsState = 'loading';
+    try { signals = indexSignals(await api.lensSignals()); signalsState = 'ready'; }
+    catch (e) { signals = null; signalsState = 'failed'; signalsError = e.message; }
+  }
+
+  async function loadMatch(lens, q, key) {
+    try { matches[key] = await api.lensMatch({ lens, q }); }
+    catch (e) { matches[key] = { error: e.message }; }
+  }
+
+  /** The ranked list names entries the tab may never have loaded. */
+  async function ensureLabels(ids) {
+    const missing = [...new Set(ids)].filter((id) => !labelTried.has(id) && !(bankEnds[id] && labelFor(bankEnds[id]) !== String(id).slice(0, 8)));
+    if (!missing.length) return;
+    missing.forEach((id) => labelTried.add(id));
+    const lens = lensOpts.lens;
+    const queue = [...missing];
+    const worker = async () => { while (queue.length) { const id = queue.shift(); try { const e = await api.getEntry(id); if (e && e.id) bankEnds[id] = e; } catch { /* the row keeps its id */ } } };
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+    if (lens === lensOpts.lens) renderLensPanel(view);
+  }
+
+  function openRanked(id) {
+    const n = fg ? fg.graphData().nodes.find((x) => x.id === id) : null;
+    if (n) selectNode(n); else openEntryDetail(ctx, id);
+  }
+
+  function renderLensPanel(v) {
+    const spec = lensSpec(lensOpts.lens);
+    lensCard.style.display = spec.key === 'plain' ? 'none' : '';
+    if (spec.key === 'plain') { clear(lensHost); return; }
+    lensTitle.textContent = `${spec.name} lens`;
+    const m = matches[matchKey()];
+    const problem = spec.needs === 'signals' && signalsState === 'failed' ? `Could not load the entry signals: ${signalsError}. The plain picture is unchanged.`
+      : m && m.error ? `Could not load the match: ${m.error}` : '';
+    const line = (label, text) => h('div', {}, h('b', {}, `${label}: `), text);
+    const rows = v.ranked.map((r) => {
+      const p = v.paint.get(r.id);
+      const label = labelFor(bankEnds[r.id]);
+      return h('div', { class: 'kbx-graph-result', title: r.id, dataset: { role: 'graph-lens-ranked', entryId: r.id, action: 'graph_lens_ranked_open', targetEntryId: r.id }, onClick: () => openRanked(r.id) },
+        h('div', { class: 'kbx-row', style: { gap: '6px', alignItems: 'center' } }, p ? h('i', { class: 'kbx-graph-lens-dot', style: { background: p.color } }) : null, h('span', { class: 'kbx-mono kbx-muted', style: { fontSize: '11px' } }, String(r.id).slice(0, 8))),
+        label && label !== String(r.id).slice(0, 8) ? h('div', { class: 'kbx-graph-result-text' }, label) : null,
+        h('div', { class: 'kbx-muted', style: { fontSize: '12px', marginTop: '3px' } }, r.why));
+    });
+    mount(lensHost,
+      h('div', { class: 'kbx-graph-lens-spec', dataset: { role: 'graph-lens-spec' } }, line('Counts', spec.counts), line('Relations', spec.relations), line('Ranked', spec.ranks)),
+      spec.limit ? h('div', { class: 'kbx-graph-lens-limit', dataset: { role: 'graph-lens-limit' } }, spec.limit) : null,
+      problem ? h('div', { class: 'kbx-alert danger', dataset: { role: 'graph-lens-error' } }, problem) : null,
+      !problem && v.caption ? h('div', { class: 'kbx-graph-lens-caption', dataset: { role: 'graph-lens-caption' } }, v.caption) : null,
+      spec.needs === 'signals' && signals && signals.truncated ? h('div', { class: 'kbx-hint' }, `Signals cover the first ${num(signals.returned)} of ${num(signals.entryCount)} entries.`) : null,
+      lastAnswer ? h('div', { class: 'kbx-hint' }, 'A search answer is painted on top. Press Whole bank to see the lens alone.') : null,
+      v.legend.length ? h('div', { class: 'kbx-graph-lens-legend', dataset: { role: 'graph-lens-legend' } }, ...v.legend.map((l) => h('span', {}, h('i', { class: 'kbx-graph-lens-dot', style: { background: l.color } }), l.label, h('b', {}, num(l.count))))) : null,
+      rows.length ? h('div', { class: 'kbx-side-title', style: { marginTop: '12px' } }, v.rankTitle) : null,
+      rows.length ? h('div', { class: 'kbx-graph-answer', dataset: { role: 'graph-lens-ranked-list' } }, ...rows) : null);
+  }
+
   // ── drawing ────────────────────────────────────────────────────────────────
   function nodeColor(n) {
     if (n.id === selectedId) return COLORS.selected;
@@ -174,13 +329,19 @@ export function createGraphView(ctx) {
     if (n.kind === 'folded') return COLORS.folded;
     if (n.kind === 'neighbor') return COLORS.neighbor;
     if (n.kind === 'ctx') return COLORS.ctx;
-    return lastAnswer ? (picture().focus === 'shrink' ? COLORS.dust : COLORS.bankDim) : COLORS.bank;
+    const p = view.paint.get(n.id);
+    if (p && (n.kind === 'lens' || !lastAnswer || picture().focus === 'dim')) return p.color;
+    if (n.kind === 'lens') return COLORS.hit;
+    if (lastAnswer || view.lit) return picture().focus === 'shrink' ? COLORS.dust : COLORS.bankDim;
+    return view.paint.size ? COLORS.bankDim : COLORS.bank;   // under a painting lens the unpainted recede
   }
   function nodeTip(n) {
     const parts = [];
     if (n.kind === 'hit') parts.push(`<b>retrieved #${n.rank}</b>`);
     else if (n.kind === 'folded' || n.kind === 'neighbor') parts.push(`<b>${n.kind} pointer</b>`);
     else if (n.kind === 'ctx') parts.push('<b>other connection</b>');
+    const p = view.paint.get(n.id);
+    if (p && (n.kind === 'lens' || n.kind === 'bank')) parts.push(`<b>${esc(p.role)}</b>`);
     const text = n.text || labelFor(bankEnds[n.id]) || String(n.id).slice(0, 8);
     parts.push(esc(text));
     if (n.note) parts.push(`<i>${esc(n.note)}</i>`);
@@ -213,9 +374,15 @@ export function createGraphView(ctx) {
     if (fit !== 'auto') userMoved = false;
     pendingFit = fit;
     const o = options(); const p = picture();
-    const answer = lastAnswer ? searchGraph(lastAnswer.results, lastAnswer.connections, { context: o.context }) : null;
+    view = currentView();
+    const spec = lensSpec(lensOpts.lens);
+    // a search answer is painted on top of any lens; without one, a lens that singles entries out lights them the same way
+    const answer = lastAnswer ? searchGraph(lastAnswer.results, lastAnswer.connections, { context: o.context }) : lensAnswer(view, (id) => labelFor(bankEnds[id]));
     renderRelationBar();
-    const sc = scene(visibleEdges([...bankEdges, ...extraEdges], hiddenRelations), answer, { focus: p.focus, hideBackfill: p.hideBackfill });
+    renderLensPanel(view);
+    ensureLabels(view.ranked.map((r) => r.id));
+    const sc = scene(view.edges, answer, { focus: p.focus, hideBackfill: p.hideBackfill });
+    if (view.val && !lastAnswer) sc.nodes.forEach((n) => { if (view.val.has(n.id)) n.val = view.val.get(n.id); });
     sc.nodes.forEach((n) => { if (!n.text && bankEnds[n.id]) n.text = labelFor(bankEnds[n.id]); });
     // semantic layout: pin to the service's positions when ready, poll while computing
     let pinned = null;
@@ -232,9 +399,10 @@ export function createGraphView(ctx) {
     updateLayoutChip(pinned);
     if (!sc.nodes.length) {
       if (fg) fg.graphData({ nodes: [], links: [] });
-      caption.textContent = lastAnswer ? 'no results' : 'no connections yet';
-      showOverlay(h('div', { class: 'kbx-empty' }, h('i', { class: 'bi bi-share' }), h('h4', {}, lastAnswer ? 'Nothing above the threshold' : 'No connections yet'),
-        h('div', {}, lastAnswer ? 'Try another wording or a lower threshold.' : 'Agents add them with report_learning connections; the backfill reads citations and typed metadata.')));
+      const lensEmpty = !lastAnswer && spec.key !== 'plain' && bankEdges.length > 0;
+      caption.textContent = lastAnswer ? 'no results' : lensEmpty ? `${spec.name} lens · nothing to draw` : 'no connections yet';
+      showOverlay(h('div', { class: 'kbx-empty' }, h('i', { class: 'bi bi-share' }), h('h4', {}, lastAnswer ? 'Nothing above the threshold' : lensEmpty ? `Nothing to draw through the ${spec.name.toLowerCase()} lens` : 'No connections yet'),
+        h('div', {}, lastAnswer ? 'Try another wording or a lower threshold.' : lensEmpty ? (view.caption || 'Pick another lens.') : 'Agents add them with report_learning connections; the backfill reads citations and typed metadata.')));
       return;
     }
     hideOverlay();
@@ -244,9 +412,10 @@ export function createGraphView(ctx) {
     fg.d3Force('charge').strength(sem ? -3 : -40);
     thinLinkWidth = sc.links.length <= THICK_LINK_MAX ? 0.5 : 0;
     fg.graphData({ nodes: sc.nodes, links: sc.links });
+    const lensLabel = spec.key === 'plain' ? '' : `${spec.name} lens · `;
     caption.textContent = lastAnswer
-      ? `${sc.stats.hits} retrieved · ${Math.max(0, sc.stats.lit - sc.stats.hits)} pointed at · ${sc.stats.links} edges shown${sc.stats.added ? ` · ${sc.stats.added} without connections yet` : ''}`
-      : `${num(sc.stats.nodes)} entries · ${num(sc.stats.links)} connections${p.hideBackfill && sc.stats.hiddenBackfill ? ` · ${num(sc.stats.hiddenBackfill)} backfill siblings hidden` : ''}${bankEdges.total > MAX_BANK_EDGES ? ` · first ${num(MAX_BANK_EDGES)} of ${num(bankEdges.total)} edges` : ''}`;
+      ? `${lensLabel}${sc.stats.hits} retrieved · ${Math.max(0, sc.stats.lit - sc.stats.hits)} pointed at · ${sc.stats.links} edges shown${sc.stats.added ? ` · ${sc.stats.added} without connections yet` : ''}`
+      : `${lensLabel}${num(sc.stats.nodes)} entries · ${num(sc.stats.links)} connections${p.hideBackfill && sc.stats.hiddenBackfill ? ` · ${num(sc.stats.hiddenBackfill)} backfill siblings hidden` : ''}${bankEdges.total > MAX_BANK_EDGES ? ` · first ${num(MAX_BANK_EDGES)} of ${num(bankEdges.total)} edges` : ''}`;
   }
 
   function updateLayoutChip(pinned) {
@@ -261,7 +430,7 @@ export function createGraphView(ctx) {
   /** Frame the picture: the lit answer when there is one, else everything. */
   function fitView() {
     if (!fg) return;
-    const lit = lastAnswer ? fg.graphData().nodes.filter((n) => n.lit) : [];
+    const lit = lastAnswer || view.lit ? fg.graphData().nodes.filter((n) => n.lit) : [];
     if (lit.length) fg.zoomToFit(600, 80, (n) => n.lit); else fg.zoomToFit(600, 40);
   }
 
@@ -270,7 +439,7 @@ export function createGraphView(ctx) {
   function onSettled() {
     if (!fg) return;
     const { nodes, links } = fg.graphData();
-    const plan = fitPlan({ pending: pendingFit, userMoved, selectedPresent: nodes.some((n) => n.id === selectedId), litCount: lastAnswer ? nodes.filter((n) => n.lit).length : 0 });
+    const plan = fitPlan({ pending: pendingFit, userMoved, selectedPresent: nodes.some((n) => n.id === selectedId), litCount: lastAnswer || view.lit ? nodes.filter((n) => n.lit).length : 0 });
     pendingFit = null;
     if (plan === 'selection') { const ids = neighbourhood(selectedId, links); fg.zoomToFit(600, 80, (n) => ids.has(n.id)); }
     else if (plan !== 'none') fitView();
@@ -371,9 +540,12 @@ export function createGraphView(ctx) {
       catch (e) { mount(selectedHost, h('div', { class: 'kbx-alert danger' }, `Could not load the entry: ${e.message}`)); return; }
     }
     const links = fg ? fg.graphData().links.filter((l) => (l.source.id || l.source) === n.id || (l.target.id || l.target) === n.id) : [];
-    const chip = n.kind === 'hit' ? `retrieved #${n.rank}` : n.kind === 'bank' ? `${n.degree} connection${n.degree === 1 ? '' : 's'}` : n.kind === 'ctx' ? 'other connection' : `${n.kind} pointer`;
+    const painted = n.kind === 'lens' || n.kind === 'bank' ? view.paint.get(n.id) : null;
+    const chip = n.kind === 'hit' ? `retrieved #${n.rank}` : n.kind === 'bank' || n.kind === 'lens' ? `${n.degree} connection${n.degree === 1 ? '' : 's'}` : n.kind === 'ctx' ? 'other connection' : `${n.kind} pointer`;
     mount(selectedHost,
-      h('div', { class: 'kbx-row', style: { gap: '6px', alignItems: 'center' } }, h('span', { class: `kbx-chip ${n.kind === 'hit' ? '' : 'muted'}` }, chip), h('span', { class: 'kbx-mono kbx-muted', style: { fontSize: '11px' } }, String(n.id).slice(0, 8))),
+      h('div', { class: 'kbx-row', style: { gap: '6px', alignItems: 'center', flexWrap: 'wrap' } }, h('span', { class: `kbx-chip ${n.kind === 'hit' ? '' : 'muted'}` }, chip),
+        painted ? h('span', { class: 'kbx-chip muted', dataset: { role: 'graph-selected-lens' } }, h('i', { class: 'kbx-graph-lens-dot', style: { background: painted.color } }), painted.role) : null,
+        h('span', { class: 'kbx-mono kbx-muted', style: { fontSize: '11px' } }, String(n.id).slice(0, 8))),
       h('div', { class: 'kbx-graph-selected-text' }, labelFor(entry)),
       entry.useful_for && labelFor(entry) !== entry.useful_for ? h('div', { class: 'kbx-muted', style: { fontSize: '12px', marginTop: '4px' } }, entry.useful_for) : null,
       h('div', { class: 'kbx-row', style: { gap: '6px', marginTop: '8px' } },
@@ -419,7 +591,10 @@ export function createGraphView(ctx) {
     catch (e) { showOverlay(h('div', { class: 'kbx-alert danger' }, `Could not load connections: ${e.message}`)); return; }
     await fetchVocabulary();
     applyRelationFocus();
-    if (!ok) return;
+    renderLensBar();
+    await ensureLensData();
+    renderLensBar();
+    if (!ok) { renderLensPanel(currentView()); return; }
     await render();
   }
 
@@ -446,6 +621,7 @@ export function createGraphView(ctx) {
   function onShow() {
     if (fg && canvas.clientWidth) fg.width(canvas.clientWidth).height(canvas.clientHeight);
     if (ctx.relationVocabulary) vocabulary = ctx.relationVocabulary;
+    if (loaded) renderLensBar();   // the schema may have changed (a stakeholder dimension added or removed)
     if (applyRelationFocus()) render('picture');
   }
 
