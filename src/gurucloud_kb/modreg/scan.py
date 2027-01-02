@@ -169,6 +169,32 @@ def file_exports(path: Path) -> Optional[list[str]]:
     return found[0] if found is not None else None
 
 
+def inspect_unlisted_file(root: Path, rel: str) -> Optional[Candidate]:
+    """One file read the way ``scan_repository`` reads it, without the candidacy
+    test: for ``ledger decide`` on a file the scan does not list (not under a
+    shared path, imported from too few files; kanban ca543a79).
+
+    ``fan_in`` stays 0, which here means "not measured": counting importers needs
+    the whole-repository scan. ``None`` when the scanner would never register the
+    file: missing, excluded, not a scanned language, no exports, or ``rel`` is not
+    the plain repository-relative path that keys a ledger row."""
+    pure = PurePosixPath(rel)
+    if pure.is_absolute() or ".." in pure.parts or pure.as_posix() != rel or _matches_any(rel, DEFAULT_EXCLUDE_PATTERNS):
+        return None
+    try:
+        source = (root / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    found = source_exports(rel, source)
+    if found is None or not found[0]:
+        return None
+    exports, language = found
+    return Candidate(
+        path=rel, language=language, exports=exports, fan_in=0,
+        shared_path=_matches_any(rel, DEFAULT_SHARED_PATTERNS), lines=source.count("\n") + 1,
+    )
+
+
 def _python_module_names(rel: str) -> set[str]:
     """Dotted names under which a Python file can be imported."""
     p = Path(rel)

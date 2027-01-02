@@ -248,8 +248,28 @@ def run_ledger_action(ledger: Any, a: argparse.Namespace) -> dict:
                 require_full_kb_entry_id(a.kb_entry_id)
             except ValueError as exc:
                 raise SystemExit(f"ledger decide refused, nothing stored: {exc}") from exc
-        ledger.decide_crawl_item(a.run_id, a.path, a.status, purity=a.purity, kb_entry_id=a.kb_entry_id, duplicate_of=a.duplicate_of, reason=a.reason, kb_id_pending=a.kb_id_pending)
-        return {"ok": True, "path": a.path, "status": a.status}
+        from .pairs import UnlistedFile
+        from .scan import inspect_unlisted_file
+
+        decide_root = Path(a.root).resolve()
+
+        def _unlisted_file(path: str) -> Optional[UnlistedFile]:
+            found = inspect_unlisted_file(decide_root, path)
+            if found is None:
+                return None
+            return UnlistedFile(language=found.language, blob_sha=git_blob_sha((decide_root / path).read_bytes()), shared_path=found.shared_path, exports=found.exports)
+
+        try:
+            added = ledger.decide_crawl_item(
+                a.run_id, a.path, a.status, purity=a.purity, kb_entry_id=a.kb_entry_id, duplicate_of=a.duplicate_of,
+                reason=a.reason, kb_id_pending=a.kb_id_pending, unlisted_file=_unlisted_file,
+            )
+        except KeyError as exc:
+            raise SystemExit(
+                f"ledger decide refused, nothing stored: {a.path!r} has no ledger row and is not a file the scanner can register under "
+                f"{decide_root} (pass the repository-relative path of an existing, non-excluded Python, TypeScript/JavaScript or CSS file with exports)"
+            ) from exc
+        return {"ok": True, "path": a.path, "status": a.status, **({"row_added": True} if added else {})}
     if action == "kb-ids":
         return {"items": ledger.kb_id_rows()}
     if action == "verify-kb-ids":

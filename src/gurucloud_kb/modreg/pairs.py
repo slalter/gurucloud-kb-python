@@ -34,7 +34,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Literal, Optional
+from typing import Any, Callable, Literal, NamedTuple, Optional
 
 PairState = Literal[
     "candidate", "classified", "recording", "corpus_ready",
@@ -64,6 +64,17 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 TERMINAL: frozenset[str] = frozenset({"deleted"})
 # What one sync-scan write did to a crawl_items row (Ledger.sync_crawl_item).
 CrawlItemSync = Literal["new", "reopened", "unchanged"]
+
+
+class UnlistedFile(NamedTuple):
+    """Inventory fields of a file that has no crawl_items row yet (Ledger.decide_crawl_item)."""
+
+    language: str
+    blob_sha: str
+    shared_path: bool
+    exports: list[str]
+
+
 SCHEMA_PATH = Path(__file__).with_name("run_db_schema.sql")
 
 
@@ -307,8 +318,16 @@ class Ledger:
         self.conn.commit()
         return {"reopened": reopened, "retired": retired, "refreshed": refreshed}
 
-    def decide_crawl_item(self, run_id: int, path: str, status: str, *, purity: Optional[str] = None, kb_entry_id: Optional[str] = None, duplicate_of: Optional[str] = None, reason: Optional[str] = None, kb_id_pending: bool = False) -> None:
-        """``kb_id_pending`` marks ``kb_entry_id`` as a report_learning pending
+    def decide_crawl_item(self, run_id: int, path: str, status: str, *, purity: Optional[str] = None, kb_entry_id: Optional[str] = None, duplicate_of: Optional[str] = None, reason: Optional[str] = None, kb_id_pending: bool = False, unlisted_file: Optional[Callable[[str], Optional[UnlistedFile]]] = None) -> bool:
+        """Record a decision on a row. Returns True when the row had to be added.
+
+        ``unlisted_file(path)`` is asked only when the path has no row (the scan
+        lists candidates only, so a duplicate imported from few files has none;
+        kanban ca543a79). The row it describes is inserted and decided in one
+        transaction, with ``fan_in`` 0 (not measured). Without the callable, or
+        when it returns ``None``, an unknown path raises ``KeyError``.
+
+        ``kb_id_pending`` marks ``kb_entry_id`` as a report_learning pending
         id that may never materialize; it applies only when an id is passed
         (a decide without ``kb_entry_id`` keeps both the id and its flag).
 
@@ -328,7 +347,18 @@ class Ledger:
             raise ValueError("kb_id_pending needs the kb_entry_id it marks")
         if kb_entry_id is not None:
             kb_entry_id = require_full_kb_entry_id(kb_entry_id)
+        added = False
         with self.conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM crawl_items WHERE path = %s", (path,))
+            if cur.fetchone() is None:
+                found = unlisted_file(path) if unlisted_file is not None else None
+                if found is None:
+                    raise KeyError(path)
+                cur.execute(
+                    "INSERT INTO crawl_items (path, language, blob_sha, shared_path, exports, first_seen_run) VALUES (%s, %s, %s, %s, %s::jsonb, %s)",
+                    (path, found.language, found.blob_sha, found.shared_path, json.dumps(found.exports), run_id),
+                )
+                added = True
             cur.execute(
                 "UPDATE crawl_items SET status = %s, purity = COALESCE(%s, purity), kb_entry_id = COALESCE(%s, kb_entry_id), "
                 "kb_id_pending = CASE WHEN %s THEN %s ELSE kb_id_pending END, "
@@ -336,9 +366,8 @@ class Ledger:
                 "decided_in_run = %s, decided_at = now(), updated_at = now() WHERE path = %s",
                 (status, purity, kb_entry_id, kb_entry_id is not None, kb_id_pending, status == "duplicate_of", duplicate_of, reason, run_id, path),
             )
-            if cur.rowcount == 0:
-                raise KeyError(path)
         self.conn.commit()
+        return added
 
     def kb_id_rows(self) -> list[dict]:
         """Every cataloged row's kb_entry_id, for the agent to resolve against

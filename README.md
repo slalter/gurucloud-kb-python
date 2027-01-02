@@ -1308,6 +1308,16 @@ mirrored here byte for byte, so propose a rule change there.
 
 ## Changelog
 
+### 0.30.3
+
+- **`modreg ledger decide` works on a file the scan never listed.** A duplicate
+  that few files import has no ledger row, and deciding it ended in a
+  `KeyError` traceback. The command now adds the row, decides it in the same
+  transaction and prints `row_added: true`. Run it from the repository root, or
+  pass `--root`.
+- A path the scanner can never register (missing, excluded, no exports) is
+  refused with one line, and nothing is stored.
+
 ### 0.30.2
 
 - **`kb.generate_pat()` tokens now expire after 90 days.** They used to never
